@@ -93,28 +93,56 @@ class GeminiClient(LLMClient):
                 # PersonaResponse 구조에 맞는 간단한 지침 추가
                 if contents:
                     if "UserAnalysis" in str(json_schema):
-                        # 1차 분석용 간단한 지침
-                        schema_instruction = """\n\nRespond with valid JSON containing:
+                        # 1차 분석용 올바른 ConversationAnalysisResponse 스키마 지침
+                        schema_instruction = """\n\nRespond with valid JSON containing exactly this structure:
 {
-  "primary_emotion": "기쁨",
-  "intent": "친구 만남",
-  "confidence": 0.85,
-  "persona_reaction": "긍정적",
-  "relationship_context": "친구",
-  "response_tone": "따뜻함"
-}"""
+  "analysis": {
+    "primary_emotion": "happy",
+    "emotion_intensity": 0.8,
+    "intent": "sharing",
+    "topic": "personal_life",
+    "intimacy_impact": 0.3,
+    "trust_impact": 0.2,
+    "affection_impact": 0.4,
+    "respect_impact": 0.0,
+    "attraction_impact": 0.0,
+    "impact_reason": "사용자가 긍정적인 감정을 공유하여 친밀도와 호감도가 점진적으로 증가함",
+    "keywords": ["기분", "좋다"],
+    "mentioned_topics": [],
+    "requires_memory_storage": false,
+    "is_important_moment": false,
+    "triggers_event": null
+  },
+  "confidence_score": 0.95,
+  "processing_notes": null
+}
+
+Use enum values: primary_emotion (happy/sad/angry/excited/nervous/romantic/friendly/confused/surprised/neutral), intent (greeting/question/confession/compliment/complaint/advice_seeking/sharing/invitation/goodbye/flirting/casual_talk/emotional_support), topic (personal_life/work_career/hobbies/relationships/dreams_goals/daily_routine/entertainment/food/travel/fashion_style/health_fitness/family/friends/memories/future_plans/other). Note: For casual conversations, use topic 'other'.
+
+IMPACT GUIDELINES (realistic relationship development):
+- Normal conversations: 0.1-0.5 impact (slow, gradual changes)
+- Meaningful sharing: 0.5-1.5 impact (moderate development)
+- Significant moments: 1.0-2.5 impact (important milestones only)
+- Life-changing events: 2.0-3.0 impact (rare, major events only)
+- NEVER exceed 3.0 impact in a single conversation
+- Most conversations should be 0.1-1.0 range for realistic development"""
                     else:
-                        # 2차 생성용 간단한 지침
-                        schema_instruction = """\n\nRespond with valid JSON containing:
+                        # 2차 생성용 정확한 enum 지침
+                        schema_instruction = """\n\nRespond with valid JSON containing exactly this structure:
 {
   "main_response": "자연스러운 한국어 응답",
   "response_tone": "warm",
   "emotional_state": "happy",
   "scene_context": {"location": "카페", "time_of_day": "오후"},
-  "outfit_choice": {"outfit_type": "캐주얼", "top": "스웨터"},
-  "pose_and_gesture": {"main_pose": "앉아있기"},
+  "outfit_choice": {"outfit_type": "캐주얼", "top": "스웨터", "bottom": "청바지", "shoes": "운동화", "accessories": []},
+  "pose_and_gesture": {"main_pose": "앉아있기", "hand_position": "테이블 위", "body_orientation": "정면", "special_gesture": null},
   "emotional_expression": {"facial_expression": "미소"}
-}"""
+}
+
+IMPORTANT ENUM VALUES:
+- response_tone: exactly one of: "warm", "playful", "romantic", "supportive", "casual", "serious", "flirty", "caring", "excited", "gentle", "confident", "shy"
+- emotional_state: exactly one of: "happy", "excited", "romantic", "friendly", "caring", "playful", "confident", "content", "calm", "sad", "angry", "nervous", "confused", "shy", "worried", "frustrated", "disappointed", "surprised", "neutral"
+- accessories: MUST be an array/list, even if empty: []"""
                     contents[-1]["parts"][0]["text"] += schema_instruction
             
             request_params["config"] = self.types.GenerateContentConfig(**generation_config)

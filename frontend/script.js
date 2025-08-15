@@ -194,7 +194,9 @@ class PersonaChatApp {
             this.selectedPersona = persona;
             this.updateSelectedPersonaDisplay();
             this.enableChat();
-            this.newSession();
+            
+            // 기존 세션 찾기 또는 새 세션 생성
+            await this.resumeOrCreateSession(persona.id);
             
         } catch (error) {
             console.error('페르소나 선택 실패:', error);
@@ -253,7 +255,43 @@ class PersonaChatApp {
     }
     
     /**
-     * 새 세션 시작
+     * 기존 세션 재개 또는 새 세션 생성
+     */
+    async resumeOrCreateSession(personaId) {
+        try {
+            // 페르소나별 세션 ID 키
+            const sessionKey = `personachat_session_${personaId}`;
+            const existingSessionId = localStorage.getItem(sessionKey);
+            
+            if (existingSessionId) {
+                // 기존 세션 재개
+                console.log(`기존 세션 재개: ${existingSessionId}`);
+                this.currentSessionId = existingSessionId;
+                
+                // 기존 대화 로드 (실제로는 서버에서 대화 히스토리를 가져와야 하지만 
+                // 지금은 단순히 세션 ID만 재사용)
+                this.clearMessages();
+                this.addWelcomeMessage();
+                this.updateStats();
+            } else {
+                // 새 세션 생성
+                console.log('새 세션 생성');
+                this.currentSessionId = this.generateSessionId();
+                localStorage.setItem(sessionKey, this.currentSessionId);
+                
+                this.clearMessages();
+                this.addWelcomeMessage();
+                this.updateStats();
+            }
+            
+        } catch (error) {
+            console.error('세션 초기화 실패:', error);
+            this.showError('세션을 초기화할 수 없습니다.');
+        }
+    }
+
+    /**
+     * 새 세션 시작 (명시적으로 새 세션이 필요할 때)
      */
     async newSession() {
         if (!this.selectedPersona) {
@@ -262,10 +300,14 @@ class PersonaChatApp {
         }
         
         try {
-            this.currentSessionId = this.generateSessionId();
-            this.clearMessages();
+            // 기존 세션 ID 삭제하고 새로 생성
+            const sessionKey = `personachat_session_${this.selectedPersona.id}`;
+            localStorage.removeItem(sessionKey);
             
-            // 환영 메시지 표시
+            this.currentSessionId = this.generateSessionId();
+            localStorage.setItem(sessionKey, this.currentSessionId);
+            
+            this.clearMessages();
             this.addWelcomeMessage();
             this.updateStats();
             

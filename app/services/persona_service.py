@@ -176,6 +176,24 @@ class PersonaService:
         
         return personas
     
+    def _find_persona_directory_by_id(self, persona_id: str) -> Optional[Path]:
+        """페르소나 ID로 디렉토리 찾기 (profile.yaml의 ID 기준)"""
+        if not self.personas_dir.exists():
+            return None
+            
+        for item in self.personas_dir.iterdir():
+            if item.is_dir() and item.name != "_base":
+                profile_file = item / "profile.yaml"
+                if profile_file.exists():
+                    try:
+                        profile_data = self.load_yaml_file(profile_file)
+                        if profile_data and profile_data.get('persona', {}).get('id') == persona_id:
+                            return item
+                    except Exception as e:
+                        print(f"⚠️ profile.yaml 읽기 실패 {item.name}: {e}")
+                        continue
+        return None
+    
     def load_yaml_file(self, file_path: Path) -> Optional[Dict]:
         """YAML 파일 로드"""
         try:
@@ -196,10 +214,14 @@ class PersonaService:
             print(f"✅ 캐시에서 페르소나 로드: {persona_id}")
             return self.loaded_personas[persona_id]
         
+        # 먼저 persona_id와 정확히 매칭되는 디렉토리를 찾아보기
         persona_dir = self.personas_dir / persona_id
         if not persona_dir.exists():
-            print(f"❌ 페르소나 디렉토리 없음: {persona_dir}")
-            return None
+            # 디렉토리명으로 직접 찾을 수 없으면, 모든 디렉토리를 탐색해서 profile.yaml의 ID와 매칭
+            persona_dir = self._find_persona_directory_by_id(persona_id)
+            if not persona_dir:
+                print(f"❌ 페르소나 디렉토리 없음: {persona_id}")
+                return None
         
         print(f"🔄 페르소나 로드 중: {persona_id}")
         

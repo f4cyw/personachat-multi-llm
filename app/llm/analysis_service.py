@@ -17,6 +17,7 @@ from ..schemas.llm_schemas import (
 )
 from ..services.persona_service import PersonaService
 from ..services.relationship_service import RelationshipService
+from ..services.query_storage_service import query_storage_service
 
 
 class AnalysisService:
@@ -52,37 +53,213 @@ class AnalysisService:
             분석 결과
         """
         try:
-            # 프롬프트 생성
-            context = self._create_analysis_context(request)
-            prompt = self.prompt_builder.build_analysis_prompt(context)
+            print(f"🚀 Analysis Service - analyze_conversation 시작")
+            print(f"  - user_message: {request.user_message[:50]}...")
+            print(f"  - persona_id: {request.persona_id}")
+            print(f"  - session_id: {request.session_id}")
             
-            # LLM 메시지 구성
-            messages = [
-                {"role": "system", "content": prompt["system"]},
-                {"role": "user", "content": prompt["user"]}
-            ]
+            # 프롬프트 생성
+            print(f"🔄 Analysis Service - 컨텍스트 생성 중...")
+            context = self._create_analysis_context(request)
+            print(f"✅ Analysis Service - 컨텍스트 생성 완료")
+            
+            print(f"🔄 Analysis Service - 프롬프트 빌드 중...")
+            prompt = self.prompt_builder.build_analysis_prompt(context)
+            print(f"✅ Analysis Service - 프롬프트 빌드 완료")
+            
+            # LLM 메시지 구성 - 캐싱 최적화
+            # System: 페르소나 고정 정보 (캐시 가능)
+            # User: 대화 히스토리, 관계 상태 등 동적 정보
+            print(f"🔄 _build_optimized_messages 함수 호출 시작")
+            messages = self._build_optimized_messages(context, prompt)
+            print(f"✅ _build_optimized_messages 함수 호출 완료: {len(messages)}개 메시지")
             
             # JSON 스키마 생성
             json_schema = validate_analysis_schema()
             
             # LLM 호출
+            print(f"🔄 Analysis Service - LLM 호출 시작")
             llm_response = await self.llm_service.call_analysis_llm(
                 messages=messages,
                 json_schema=json_schema
             )
+            print(f"✅ Analysis Service - LLM 호출 완료: success={llm_response.success}")
             
             if not llm_response.success:
+                print(f"❌ Analysis Service - LLM 호출 실패: {llm_response.error.error_message}")
                 raise ValueError(f"LLM 호출 실패: {llm_response.error.error_message}")
             
             # 응답 파싱 및 검증
+            print(f"🔄 Analysis Service - 응답 파싱 시작")
             response_data = llm_response.data
             analysis_result = ConversationAnalysisResponse(**response_data)
+            print(f"✅ Analysis Service - 응답 파싱 완료")
+            
+            # 쿼리 저장 (백그라운드에서 실행)
+            try:
+                print(f"💾 Analysis 쿼리 저장 시작")
+                print(f"  - user_id: {request.session_id.split('_')[0] if '_' in request.session_id else 'unknown'}")
+                print(f"  - session_id: {request.session_id}")
+                print(f"  - persona_id: {request.persona_id}")
+                print(f"  - messages 개수: {len(messages)}")
+                print(f"  - provider: {llm_response.provider.value if hasattr(llm_response, 'provider') else 'unknown'}")
+                print(f"  - tokens_used: {llm_response.tokens_used or 0}")
+                print(f"  - cost: {llm_response.cost_usd or 0.0}")
+                
+                saved_path = query_storage_service.save_analysis_query(
+                    user_id=request.session_id.split('_')[0] if '_' in request.session_id else "unknown",
+                    session_id=request.session_id,
+                    conversation_id="unknown",  # Analysis에는 conversation_id가 없음
+                    persona_id=request.persona_id,
+                    messages=messages,
+                    response=analysis_result.analysis.model_dump(),
+                    provider=llm_response.provider.value if hasattr(llm_response, 'provider') else "unknown",
+                    tokens_used=llm_response.tokens_used or 0,
+                    cost=llm_response.cost_usd or 0.0
+                )
+                print(f"✅ Analysis 쿼리 저장 완료: {saved_path}")
+            except Exception as save_error:
+                print(f"⚠️ Analysis 쿼리 저장 실패: {save_error}")
+                import traceback
+                traceback.print_exc()
             
             return analysis_result
             
         except Exception as e:
+            print(f"❌ Analysis Service - 전체 분석 프로세스 실패: {e}")
+            import traceback
+            traceback.print_exc()
             # 에러 시 기본 분석 결과 반환
             return self._create_fallback_analysis(request, str(e))
+    
+    def _build_optimized_messages(self, context: Dict[str, Any], prompt: Dict[str, str]) -> List[Dict[str, str]]:
+        """
+        캐싱 최적화를 위한 메시지 구조 생성
+        
+        System 메시지: 페르소나 고정 정보 (캐시 가능)
+        User 메시지: 동적 정보 (대화 히스토리, 관계 상태 등)
+        
+        Args:
+            context: 분석 컨텍스트
+            prompt: 기존 프롬프트 (참고용)
+            
+        Returns:
+            최적화된 메시지 구조
+        """
+        try:
+            print(f"🚀 최적화된 분석 메시지 구성 시작")
+            # 페르소나 고정 정보 (캐시 가능 - 시스템 메시지)
+            persona = context.get('persona', {})
+            persona_profile = persona.get('profile', {})
+            persona_personality = persona.get('personality', {})
+            persona_background = persona.get('background', {})
+            
+            system_content = f"""당신은 사용자의 대화를 분석하는 전문 분석가입니다.
+
+## 페르소나 정보 (분석 대상)
+- **이름**: {persona_profile.get('name', 'Unknown')}
+- **나이**: {persona_profile.get('age', 'Unknown')}
+- **직업**: {persona_profile.get('occupation', 'Unknown')}
+- **관계 타입**: {persona_profile.get('relationship_type', 'Unknown')}
+
+### 성격 특성
+{self._format_personality_traits(persona_personality)}
+
+### 배경 정보
+{self._format_background_info(persona_background)}
+
+## 분석 지침
+1. 사용자의 메시지를 분석하여 감정, 의도, 주제를 파악하세요
+2. 이 페르소나와의 관계에 미치는 영향을 평가하세요
+3. 응답은 반드시 JSON 스키마에 맞춰 구조화하세요
+4. 친밀도, 신뢰도, 호감도, 존중도, 매력도 변화를 -10.0~10.0 범위로 평가하세요"""
+
+            # 동적 정보 (유저 메시지)
+            user_message = context.get('user_message', '')
+            conversation_history = context.get('conversation_history', [])
+            current_stage = context.get('current_stage', '')
+            relationship_context = context.get('relationship_context', {})
+            
+            # 대화 히스토리 포맷팅
+            history_text = ""
+            if conversation_history:
+                history_text = "\n## 최근 대화 히스토리:\n"
+                for i, conv in enumerate(conversation_history[-5:], 1):
+                    user_msg = conv.get('user', conv.get('content', ''))
+                    assistant_msg = conv.get('assistant', conv.get('response', ''))
+                    history_text += f"{i}. 사용자: {user_msg}\n   페르소나: {assistant_msg}\n"
+            
+            # 관계 상태 포맷팅
+            relationship_text = ""
+            if relationship_context:
+                relationship_text = f"\n## 현재 관계 상태:\n"
+                relationship_text += f"- 관계 단계: {current_stage}\n"
+                for key, value in relationship_context.items():
+                    relationship_text += f"- {key}: {value}\n"
+            
+            user_content = f"""## 분석할 사용자 메시지:
+"{user_message}"
+{history_text}
+{relationship_text}
+
+위 정보를 바탕으로 사용자의 메시지를 종합적으로 분석해주세요."""
+
+            return [
+                {"role": "system", "content": system_content.strip()},
+                {"role": "user", "content": user_content.strip()}
+            ]
+            
+        except Exception as e:
+            print(f"🚨 최적화된 메시지 구성 실패, 기본 구조 사용: {e}")
+            import traceback
+            traceback.print_exc()
+            # 실패 시 기존 구조 사용
+            return [
+                {"role": "system", "content": prompt["system"]},
+                {"role": "user", "content": prompt["user"]}
+            ]
+    
+    def _format_personality_traits(self, personality: Dict[str, Any]) -> str:
+        """성격 특성 포맷팅"""
+        traits_text = ""
+        
+        if personality.get('traits', {}).get('positive'):
+            positive_traits = personality['traits']['positive']
+            traits_text += "**긍정적 특성**: " + ", ".join([
+                trait.get('trait', trait) if isinstance(trait, dict) else str(trait) 
+                for trait in positive_traits[:5]
+            ]) + "\n"
+        
+        if personality.get('traits', {}).get('negative'):
+            negative_traits = personality['traits']['negative']
+            traits_text += "**부정적 특성**: " + ", ".join([
+                trait.get('trait', trait) if isinstance(trait, dict) else str(trait)
+                for trait in negative_traits[:3]
+            ]) + "\n"
+        
+        if personality.get('communication_style'):
+            traits_text += f"**소통 스타일**: {personality['communication_style']}\n"
+        
+        return traits_text.strip() if traits_text else "정보 없음"
+    
+    def _format_background_info(self, background: Dict[str, Any]) -> str:
+        """배경 정보 포맷팅"""
+        bg_text = ""
+        
+        if background.get('family'):
+            bg_text += f"**가족**: {background['family']}\n"
+        
+        if background.get('education'):
+            bg_text += f"**교육**: {background['education']}\n"
+        
+        if background.get('interests'):
+            interests = background['interests']
+            if isinstance(interests, list):
+                bg_text += f"**관심사**: {', '.join(interests[:5])}\n"
+            else:
+                bg_text += f"**관심사**: {interests}\n"
+        
+        return bg_text.strip() if bg_text else "정보 없음"
     
     def _create_analysis_context(self, request: ConversationAnalysisRequest) -> Dict[str, Any]:
         """
@@ -94,68 +271,103 @@ class AnalysisService:
         Returns:
             프롬프트 컨텍스트
         """
-        # 페르소나 기본 정보
-        persona = self.persona_service.get_persona(request.persona_id)
-        if not persona:
-            raise ValueError(f"페르소나 '{request.persona_id}'를 찾을 수 없습니다")
-        
-        # 관계 상태 정보
-        relationship = self.relationship_service.get_relationship(
-            request.persona_id, request.persona_id, request.session_id
-        )
-        
-        if relationship:
-            metrics = relationship.metrics
-        else:
-            # 관계가 없으면 초기값 사용
-            metrics = self.relationship_service.get_initial_metrics(persona)
-        
-        # 성격 요약 생성
-        personality_summary = self._create_personality_summary(persona)
-        
-        # 최근 대화 히스토리 변환
-        recent_conversations = self._format_conversation_history(request.conversation_history)
-        
-        # 세션 정보
-        session_info = {
-            "session_id": request.session_id,
-            "time_of_day": "afternoon",  # 기본값, 나중에 동적으로 설정
-            "conversation_turn": len(request.conversation_history) + 1
-        }
-        
-        return create_analysis_context(
-            user_message=request.user_message,
-            persona_name=persona.profile.name,
-            relationship_type=persona.profile.relationship_type,
-            current_stage=request.current_stage,
-            personality_summary=personality_summary,
-            intimacy=metrics.intimacy,
-            trust=metrics.trust,
-            affection=metrics.affection,
-            respect=metrics.respect,
-            attraction=metrics.attraction if persona.profile.relationship_type == "romantic" else None,
-            conversation_count=relationship.conversation_count if relationship else 0,
-            days_at_stage=relationship.days_at_stage if relationship else 0,
-            recent_conversations=recent_conversations,
-            session_info=session_info
-        )
+        try:
+            print(f"🔄 Analysis Service - _create_analysis_context 시작")
+            
+            # 페르소나 기본 정보
+            print(f"🔄 Analysis Service - 페르소나 로드 시작: {request.persona_id}")
+            persona = self.persona_service.get_persona(request.persona_id)
+            if not persona:
+                raise ValueError(f"페르소나 '{request.persona_id}'를 찾을 수 없습니다")
+            print(f"✅ Analysis Service - 페르소나 로드 완료")
+            
+            # 관계 상태 정보
+            print(f"🔄 Analysis Service - 관계 정보 조회 시작")
+            relationship = self.relationship_service.get_relationship(
+                request.persona_id, request.persona_id, request.session_id
+            )
+            
+            if relationship:
+                metrics = relationship.metrics
+                print(f"✅ Analysis Service - 기존 관계 정보 사용")
+            else:
+                # 관계가 없으면 초기값 사용
+                metrics = self.relationship_service.get_initial_metrics(persona)
+                print(f"✅ Analysis Service - 초기 관계 정보 사용")
+            
+            # 성격 요약 생성
+            print(f"🔄 Analysis Service - 성격 요약 생성 시작")
+            personality_summary = self._create_personality_summary(persona)
+            print(f"✅ Analysis Service - 성격 요약 생성 완료")
+            
+            # 최근 대화 히스토리 변환
+            print(f"🔄 Analysis Service - 대화 히스토리 포맷팅 시작")
+            recent_conversations = self._format_conversation_history(request.conversation_history)
+            print(f"✅ Analysis Service - 대화 히스토리 포맷팅 완료: {len(recent_conversations)}개")
+            
+            # 세션 정보
+            print(f"🔄 Analysis Service - 세션 정보 생성 시작")
+            session_info = {
+                "session_id": request.session_id,
+                "time_of_day": "afternoon",  # 기본값, 나중에 동적으로 설정
+                "conversation_turn": len(request.conversation_history) + 1
+            }
+            print(f"✅ Analysis Service - 세션 정보 생성 완료")
+            
+            print(f"🔄 Analysis Service - create_analysis_context 호출 시작")
+            result = create_analysis_context(
+                user_message=request.user_message,
+                persona_name=persona.profile.name,
+                relationship_type=persona.profile.relationship_type,
+                current_stage=request.current_stage,
+                personality_summary=personality_summary,
+                intimacy=metrics.intimacy,
+                trust=metrics.trust,
+                affection=metrics.affection,
+                respect=metrics.respect,
+                attraction=metrics.attraction if persona.profile.relationship_type == "romantic" else None,
+                conversation_count=relationship.conversation_count if relationship else 0,
+                days_at_stage=relationship.days_at_stage if relationship else 0,
+                recent_conversations=recent_conversations,
+                session_info=session_info
+            )
+            print(f"✅ Analysis Service - create_analysis_context 호출 완료")
+            return result
+            
+        except Exception as e:
+            print(f"❌ Analysis Service - _create_analysis_context 실패: {e}")
+            import traceback
+            traceback.print_exc()
+            raise
     
     def _create_personality_summary(self, persona) -> str:
         """페르소나 성격 요약 생성"""
         traits = []
         
-        # MBTI 정보
-        if persona.profile.mbti:
-            traits.append(f"MBTI {persona.profile.mbti}")
+        # MBTI 정보 (personality에 있음)
+        if hasattr(persona, 'personality') and hasattr(persona.personality, 'mbti') and persona.personality.mbti:
+            traits.append(f"MBTI {persona.personality.mbti}")
         
         # 주요 성격 특성
-        if persona.personality.traits:
-            for category, trait_list in persona.personality.traits.items():
-                if trait_list:
-                    traits.extend(trait_list[:2])  # 각 카테고리에서 최대 2개
+        if hasattr(persona, 'personality') and hasattr(persona.personality, 'traits') and persona.personality.traits:
+            # positive traits
+            if hasattr(persona.personality.traits, 'positive') and persona.personality.traits.positive:
+                for trait in persona.personality.traits.positive[:2]:
+                    if hasattr(trait, 'trait'):
+                        traits.append(trait.trait)
+                    else:
+                        traits.append(str(trait))
+            
+            # negative traits (1개만)
+            if hasattr(persona.personality.traits, 'negative') and persona.personality.traits.negative:
+                for trait in persona.personality.traits.negative[:1]:
+                    if hasattr(trait, 'trait'):
+                        traits.append(trait.trait)
+                    else:
+                        traits.append(str(trait))
         
         # 직업 정보
-        if persona.profile.occupation:
+        if hasattr(persona, 'profile') and hasattr(persona.profile, 'occupation') and persona.profile.occupation:
             traits.append(persona.profile.occupation)
         
         return ", ".join(traits[:5])  # 최대 5개 특성

@@ -15,8 +15,10 @@ from app.services.database_service import DatabaseService
 from app.services.persona_service import persona_service
 from app.services.query_storage_service import query_storage_service
 from app.llm.llm_client import llm_service
+from app.llm.analysis_service import analysis_service
+from app.llm.generation_service import generation_service
 from app.database.models import PostgreSQLDatabaseManager
-from app.schemas.llm_schemas import LLMConfig, LLMProvider, UserAnalysis, PersonaResponse
+from app.schemas.llm_schemas import LLMConfig, LLMProvider, UserAnalysis, PersonaResponse, ConversationAnalysisRequest, ResponseGenerationRequest
 from app.config import config
 
 router = APIRouter(tags=["chat"])
@@ -160,10 +162,18 @@ async def send_message(request: ChatRequest, background_tasks: BackgroundTasks):
         # 2. 대화 ID 생성
         conversation_id = str(uuid.uuid4())
         
-        # 3. 1차 분석 LLM 호출 (.env에서 설정된 프로바이더 사용)
+        # 3. 세션 존재 확인 및 생성 (대화 조회 전에 세션이 존재해야 함)
+        await ensure_session_exists(request.user_id, request.session_id, request.persona_id)
+        
+        # 4. 컨텍스트 데이터 준비 (1차 분석용)
+        conversation_history = await get_recent_conversations(request.user_id, request.session_id, limit=5)
+        relationship_status = await get_relationship_status(request.user_id, request.persona_id)
+        
+        # 4. 1차 분석 LLM 호출 (컨텍스트 포함)
         analysis_result = await call_analysis_llm(
             persona, request.user_message, request.user_id, 
-            request.session_id, conversation_id, request.llm_provider
+            request.session_id, conversation_id, request.llm_provider,
+            conversation_history, relationship_status
         )
         
         if not analysis_result["success"]:
@@ -172,11 +182,36 @@ async def send_message(request: ChatRequest, background_tasks: BackgroundTasks):
                 error=f"1차 분석 실패: {analysis_result['error']}"
             )
         
-        # 4. 2차 생성 LLM 호출
+        # 5. 서버 처리: 분석 결과를 기반으로 메모리 및 관련 정보 검색
+        analysis_data = analysis_result["data"]
+        
+        # 키워드 기반 메모리 검색
+        keywords = analysis_data.get("keywords", [])
+        print(f"🔍 메모리 검색 시작: persona_id={request.persona_id}, keywords={keywords}")
+        relevant_memories = await search_relevant_memories_by_keywords(
+            request.persona_id, keywords, request.user_message, request.user_id, request.session_id
+        )
+        print(f"✅ 메모리 검색 완료: {len(relevant_memories)}개 메모리 발견")
+        
+        # 유사한 과거 대화 검색
+        similar_conversations = await search_similar_conversations(
+            request.user_id, request.persona_id, analysis_data.get("topic", "")
+        )
+        
+        # 트리거된 이벤트 확인
+        triggered_events = []
+        if analysis_data.get("triggers_event"):
+            triggered_events = await get_triggered_events(
+                request.persona_id, analysis_data.get("triggers_event")
+            )
+        
+        # 6. 2차 생성 LLM 호출 (모든 컨텍스트 포함)
         generation_result = await call_generation_llm(
-            persona, request.user_message, analysis_result["data"],
+            persona, request.user_message, analysis_data,
             request.user_id, request.session_id, conversation_id,
-            request.llm_provider, request.temperature
+            request.llm_provider, request.temperature,
+            conversation_history, relationship_status,
+            relevant_memories, similar_conversations, triggered_events
         )
         
         if not generation_result["success"]:
@@ -190,7 +225,8 @@ async def send_message(request: ChatRequest, background_tasks: BackgroundTasks):
             save_conversation_to_db,
             request.user_id, request.session_id, conversation_id,
             request.persona_id, request.user_message,
-            analysis_result["data"], generation_result["data"]
+            analysis_result["data"], generation_result["data"],
+            generation_result["data"]["image_prompt"]  # 이미지 프롬프트 추가
         )
         
         # 6. 응답 데이터 구성
@@ -313,364 +349,336 @@ async def get_conversation_queries(conversation_id: str):
 
 # 헬퍼 함수들
 
-async def call_analysis_llm(persona, user_message, user_id, session_id, conversation_id, provider=None, temperature=0.7):
-    """1차 분석 LLM 호출"""
-    # provider가 지정되지 않으면 .env 설정 사용
-    if provider is None:
-        provider = config.llm_provider
+def determine_relationship_stage(intimacy: float, trust: float, affection: float, respect: float, attraction: float) -> str:
+    """관계 지표를 기반으로 관계 단계 결정"""
+    # 평균 관계 점수 계산 (attraction은 romantic 관계에서만 중요)
+    relationship_score = (intimacy + trust + affection + respect) / 4
+    
+    # 관계 단계 결정 로직
+    if relationship_score >= 80:
+        return "close_friend" if attraction < 50 else "lover"
+    elif relationship_score >= 60:
+        return "good_friend" if attraction < 40 else "romantic_interest"
+    elif relationship_score >= 40:
+        return "friend" if attraction < 30 else "interested"
+    elif relationship_score >= 20:
+        return "familiar" if attraction < 20 else "attracted"
+    else:
+        return "acquaintance"
+
+async def ensure_session_exists(user_id: str, session_id: str, persona_id: str):
+    """세션이 존재하지 않으면 생성"""
     try:
-        analysis_messages = [
-            {
-                "role": "system", 
-                "content": f"""당신은 {persona.profile.name}({persona.profile.age}세, {persona.personality.mbti})의 감정과 의도를 분석하는 AI입니다.
-
-페르소나 정보:
-- 성격: {', '.join([trait.trait for trait in persona.personality.traits.positive[:3]])}
-- 관심사: {', '.join(persona.personality.interests.get('loves', [])[:3])}
-- 가치관: {', '.join(persona.personality.values[:3])}
-- 말하기 스타일: {persona.personality.speaking_style.vocabulary}
-
-사용자의 메시지를 분석하여 다음 정보를 JSON 형태로 반환하세요:
-{{
-  "primary_emotion": "유나가 느낄 감정 (기쁨, 설렘, 호기심, 부끄러움 등)",
-  "intent": "사용자의 의도 (데이트 제안, 친구 만남, 취미 공유 등)",
-  "confidence": 0.85,
-  "persona_reaction": "유나의 예상 반응 (긍정적/부정적/복합적)",
-  "relationship_context": "관계 맥락 (친구, 연인, 처음 만남 등)",
-  "response_tone": "유나가 사용할 응답 톤"
-}}"""
-            },
-            {
-                "role": "user", 
-                "content": user_message
-            }
-        ]
+        print(f"🔄 세션 존재 확인: user_id={user_id}, session_id={session_id}, persona_id={persona_id}")
         
-        # 프로바이더별 설정 생성
-        analysis_config = create_provider_config(provider, temperature, "analysis")
+        db_manager = PostgreSQLDatabaseManager()
+        session = await db_manager.get_session()
         
-        response = await llm_service.call_analysis_llm(
-            messages=analysis_messages,
-            json_schema=UserAnalysis.model_json_schema(),
-            config_override=analysis_config,
-            user_id=user_id,
-            session_id=session_id,
-            conversation_id=conversation_id
-        )
-        
-        if response.success:
-            try:
-                # LLM 프로바이더가 반환하는 데이터 구조 확인
-                if isinstance(response.data, dict):
-                    # 이미 파싱된 딕셔너리인 경우 (새로운 프로바이더 구조)
-                    if 'primary_emotion' in response.data or 'intent' in response.data:
-                        analysis_data = response.data.copy()
-                        # 토큰 및 비용 정보 제거 (별도로 처리됨)
-                        analysis_data.pop('tokens_used', None)
-                        analysis_data.pop('cost', None)
-                    # content 필드가 있는 경우 (레거시 구조)
-                    elif 'content' in response.data:
-                        analysis_data = json.loads(response.data.get('content', '{}'))
-                    else:
-                        # 빈 딕셔너리로 fallback
-                        analysis_data = {}
-                else:
-                    # 문자열인 경우 JSON 파싱 시도
-                    analysis_data = json.loads(str(response.data) if response.data else '{}')
-                
-                # ⭐ 1차 분석 쿼리 저장
-                query_storage_service.save_analysis_query(
-                    user_id=user_id,
-                    session_id=session_id, 
-                    conversation_id=conversation_id,
-                    persona_id=persona.profile.name,
-                    messages=analysis_messages,
-                    response=analysis_data,
-                    provider=provider,
-                    tokens_used=response.tokens_used or 0,
-                    cost=response.cost_usd or 0.0
-                )
-                
-                return {
-                    "success": True,
-                    "data": analysis_data,
-                    "tokens": response.tokens_used,
-                    "cost": response.cost_usd
-                }
-            except json.JSONDecodeError:
-                return {
-                    "success": False,
-                    "error": "분석 결과 JSON 파싱 실패"
-                }
-        else:
-            return {
-                "success": False,
-                "error": response.error
-            }
+        try:
+            from sqlalchemy import text
+            
+            # 먼저 user가 존재하는지 확인하고 없으면 생성
+            user_result = await session.execute(text("""
+                SELECT user_id FROM users WHERE user_id = :user_id
+            """), {"user_id": user_id})
+            
+            user_row = user_result.fetchone()
+            if not user_row:
+                print(f"🔄 사용자 생성: {user_id}")
+                # users 테이블에 사용자 추가 (user_id 컬럼에 값을 넣어야 함)
+                await session.execute(text("""
+                    INSERT INTO users (user_id, created_at) 
+                    VALUES (:user_id, NOW())
+                    ON CONFLICT (user_id) DO NOTHING
+                """), {"user_id": user_id})
+                await session.commit()
+                print(f"✅ 사용자 생성 완료: {user_id}")
+            
+            # 세션 존재 확인
+            existing_session = await session.execute(text("""
+                SELECT id FROM conversation_sessions 
+                WHERE user_id = :user_id AND session_id = :session_id AND persona_id = :persona_id
+            """), {
+                "user_id": user_id,
+                "session_id": session_id,
+                "persona_id": persona_id
+            })
+            
+            session_row = existing_session.fetchone()
+            if not session_row:
+                print(f"🔄 새 conversation_session 생성: user_id={user_id}, session_id={session_id}, persona_id={persona_id}")
+                # 세션이 없으면 생성
+                await session.execute(text("""
+                    INSERT INTO conversation_sessions (
+                        user_id, session_id, persona_id, is_active, 
+                        intimacy_level, trust_level, affection_level, respect_level, attraction_level,
+                        current_stage, created_at, last_interaction_at
+                    ) VALUES (
+                        :user_id, :session_id, :persona_id, true,
+                        15.0, 20.0, 15.0, 50.0, 10.0,
+                        'acquaintance', NOW(), NOW()
+                    )
+                """), {
+                    "user_id": user_id,
+                    "session_id": session_id,
+                    "persona_id": persona_id
+                })
+                await session.commit()
+                print(f"✅ conversation_session 생성 완료")
+            else:
+                print(f"✅ 기존 conversation_session 존재: id={session_row[0]}")
+            
+        finally:
+            await session.close()
             
     except Exception as e:
-        return {
-            "success": False,
-            "error": str(e)
-        }
+        print(f"❌ 세션 확인/생성 실패: {e}")
+        import traceback
+        traceback.print_exc()
 
-async def call_generation_llm(persona, user_message, analysis_data, user_id, session_id, conversation_id, provider=None, temperature=0.7):
-    """2차 생성 LLM 호출"""
-    # provider가 지정되지 않으면 .env 설정 사용
-    if provider is None:
-        provider = config.llm_provider
+async def get_recent_conversations(user_id: str, session_id: str, limit: int = 5):
+    """최근 대화 내역 가져오기"""
     try:
-        # 페르소나 외형 정보 추출 (단순화된 구조)
-        appearance = persona.appearance
-        physical = appearance.physical if appearance.physical else None
+        print(f"🔍 DB 대화 히스토리 조회 시작: user_id={user_id}, session_id={session_id}, limit={limit}")
         
-        # 단순화된 구조에 맞게 외형 정보 생성
-        if appearance.core_description:
-            appearance_description = appearance.core_description
-        else:
-            appearance_description = "Young Korean woman"
+        db_manager = PostgreSQLDatabaseManager()
+        session = await db_manager.get_session()
+        
+        try:
+            from sqlalchemy import text
             
-        hair_info = physical.hair if physical and physical.hair else "shoulder-length dark brown wavy hair"
-        eyes_info = physical.eyes if physical and physical.eyes else "warm brown almond-shaped eyes"
-        outfit_info = "casual comfortable clothing"
-        style_info = "Korean casual fashion"
-        
-        generation_messages = [
-            {
-                "role": "system",
-                "content": f"""당신은 {persona.profile.name}입니다.
-
-당신의 정보:
-- 나이: {persona.profile.age}세
-- 성격: {persona.personality.mbti}, {', '.join([trait.trait for trait in persona.personality.traits.positive[:3]])}
-- 관심사: {', '.join(persona.personality.interests.get('loves', []))}
-- 말하기 스타일: {persona.personality.speaking_style.vocabulary}
-- 자주 쓰는 표현: {', '.join(persona.personality.speaking_style.catchphrases)}
-
-외형 정보:
-- 머리카락: {hair_info}
-- 눈: {eyes_info}
-- 의상: {outfit_info}
-- 스타일: {style_info}
-- 키: {physical.height}
-- 체형: {physical.body_type}
-
-사용자 분석 결과:
-- 감정: {analysis_data.get('primary_emotion', '기쁨')}
-- 의도: {analysis_data.get('intent', '친구 만남')}
-- 관계: {analysis_data.get('relationship_context', '친구')}
-
-다음 형태의 JSON으로 응답하세요:
-{{
-  "main_response": "자연스럽고 감정이 담긴 응답 (한국어, 친근한 톤)",
-  "response_tone": "응답 톤 (warm, playful, romantic, supportive, casual, serious, flirty, caring, excited, gentle, confident, shy)",
-  "response_style": "응답 스타일 (conversational, storytelling, questioning, reassuring, teasing, informative, emotional, humorous)",
-  "emotional_state": "페르소나의 감정 상태 (happy, sad, angry, excited, nervous, romantic, friendly, confused, surprised, neutral)",
-  "emotional_expression": {{
-    "facial_expression": "표정 묘사",
-    "body_language": "몸짓 표현", 
-    "voice_tone": "목소리 톤"
-  }},
-  "dialogue_actions": [
-    {{
-      "action_type": "액션 타입 (question, statement, suggestion, compliment, tease, concern)",
-      "content": "액션 내용",
-      "intensity": 0.7
-    }}
-  ],
-  "scene_context": {{
-    "location": "현재 장소",
-    "time_of_day": "시간대", 
-    "atmosphere": "분위기",
-    "lighting": "조명 상태"
-  }},
-  "outfit_choice": {{
-    "outfit_type": "의상 타입",
-    "top": "상의",
-    "bottom": "하의",
-    "shoes": "신발",
-    "accessories": ["악세서리들"],
-    "style_reason": "의상 선택 이유"
-  }},
-  "pose_and_gesture": {{
-    "main_pose": "주요 포즈",
-    "hand_position": "손 위치",
-    "body_orientation": "몸 방향",
-    "pose_reason": "포즈 선택 이유"
-  }},
-  "conversation_hints": ["다음 대화 힌트들"],
-  "inner_thoughts": "페르소나의 내부 생각 (선택적)"
-}}"""
-            },
-            {
-                "role": "user",
-                "content": user_message
-            }
-        ]
-        
-        # 프로바이더별 설정 생성
-        generation_config = create_provider_config(provider, temperature, "generation")
-        
-        response = await llm_service.call_generation_llm(
-            messages=generation_messages,
-            json_schema=PersonaResponse.model_json_schema(),
-            config_override=generation_config,
-            user_id=user_id,
-            session_id=session_id,
-            conversation_id=conversation_id
-        )
-        
-        if response.success:
-            try:
-                # LLM 프로바이더가 반환하는 데이터 구조 확인
-                if isinstance(response.data, dict):
-                    # 이미 파싱된 딕셔너리인 경우 (새로운 프로바이더 구조)
-                    if 'main_response' in response.data:
-                        generation_data = response.data.copy()
-                        # 토큰 및 비용 정보 제거 (별도로 처리됨)
-                        generation_data.pop('tokens_used', None)
-                        generation_data.pop('cost', None)
-                    # content 필드가 있는 경우 (레거시 구조)
-                    elif 'content' in response.data:
-                        generation_data = json.loads(response.data.get('content', '{}'))
-                    else:
-                        # 빈 딕셔너리로 fallback
-                        generation_data = {}
-                else:
-                    # 문자열인 경우 JSON 파싱 시도
-                    generation_data = json.loads(str(response.data) if response.data else '{}')
-                
-                # ⭐ 중요: 서버에서 완전한 이미지 프롬프트 재생성
-                from app.schemas.llm_schemas import generate_image_prompt
-                from app.schemas.llm_schemas import SceneContext, OutfitChoice, PoseAndGesture, EmotionalExpression
-                
-                # 페르소나 외형 정보 추출
-                persona_appearance = {}
-                if hasattr(persona, 'appearance') and persona.appearance:
-                    if hasattr(persona.appearance, 'model_dump'):
-                        persona_appearance = persona.appearance.model_dump()
-                    else:
-                        persona_appearance = dict(persona.appearance) if persona.appearance else {}
-                
-                print(f"🎨 페르소나 외형 정보: {persona_appearance}")
-                
-                # ⭐ 타입 안전 검사: generation_data가 딕셔너리인지 확인
-                if not isinstance(generation_data, dict):
-                    print(f"❌ generation_data가 딕셔너리가 아님: {type(generation_data)}")
-                    print(f"📄 generation_data 내용: {generation_data}")
-                    return {
-                        "success": False,
-                        "error": "Generation data type mismatch"
-                    }
-                
-                # LLM이 생성한 구조화된 비주얼 데이터 파싱 (안전한 딕셔너리 접근)
-                scene_data = generation_data.get('scene_context', {})
-                outfit_data = generation_data.get('outfit_choice', {})
-                pose_data = generation_data.get('pose_and_gesture', {})
-                expression_data = generation_data.get('emotional_expression', {})
-                
-                # ⭐ 각 데이터가 딕셔너리인지 확인 (중첩된 객체들도 안전하게 처리)
-                if not isinstance(scene_data, dict):
-                    scene_data = {}
-                if not isinstance(outfit_data, dict):
-                    outfit_data = {}
-                if not isinstance(pose_data, dict):
-                    pose_data = {}
-                if not isinstance(expression_data, dict):
-                    expression_data = {}
-                
-                # Pydantic 모델로 변환 (기본값 포함)
-                scene_context = SceneContext(
-                    location=scene_data.get('location', 'cozy neighborhood cafe'),
-                    time_of_day=scene_data.get('time_of_day', 'afternoon'),
-                    atmosphere=scene_data.get('atmosphere', 'warm and welcoming'),
-                    lighting=scene_data.get('lighting', 'natural soft sunlight'),
-                    weather=scene_data.get('weather')
-                )
-                
-                outfit_choice = OutfitChoice(
-                    outfit_type=outfit_data.get('outfit_type', 'casual'),
-                    top=outfit_data.get('top', 'comfortable sweater'),
-                    bottom=outfit_data.get('bottom', 'casual pants'), 
-                    shoes=outfit_data.get('shoes', 'comfortable sneakers'),
-                    accessories=outfit_data.get('accessories', []),
-                    style_reason=outfit_data.get('style_reason', '편안한 일상 스타일')
-                )
-                
-                pose_and_gesture = PoseAndGesture(
-                    main_pose=pose_data.get('main_pose', 'sitting at cafe table'),
-                    hand_position=pose_data.get('hand_position', 'hands resting naturally'),
-                    body_orientation=pose_data.get('body_orientation', 'facing forward'),
-                    special_gesture=pose_data.get('special_gesture'),
-                    pose_reason=pose_data.get('pose_reason', '자연스럽고 편안한 자세')
-                )
-                
-                emotional_expression = EmotionalExpression(
-                    facial_expression=expression_data.get('facial_expression', 'gentle warm smile'),
-                    body_language=expression_data.get('body_language', 'relaxed and approachable'),
-                    voice_tone=expression_data.get('voice_tone', 'friendly and warm')
-                )
-                
-                # 완전한 이미지 프롬프트 생성
-                complete_image_prompt = generate_image_prompt(
-                    persona_appearance=persona_appearance,
-                    scene_context=scene_context,
-                    outfit_choice=outfit_choice,
-                    pose_and_gesture=pose_and_gesture,
-                    emotional_expression=emotional_expression
-                )
-                
-                print(f"🖼️ 완전한 이미지 프롬프트 생성: {complete_image_prompt}")
-                
-                # 서버에서 생성한 완전한 이미지 프롬프트를 추가
-                generation_data["image_prompt"] = complete_image_prompt
-                
-                print(f"🔄 LLM 생성 데이터: {list(generation_data.keys())}")
-                print(f"📝 메시지: {generation_data.get('main_response', 'N/A')}")
-                print(f"😊 감정: {generation_data.get('emotional_state', 'N/A')}")
-                print(f"🎬 장면정보: {scene_data}")
-                print(f"👕 의상정보: {outfit_data}")
-                print(f"🤸 포즈정보: {pose_data}")
-                print(f"😄 표정정보: {expression_data}")
-                
-                # ⭐ 2차 생성 쿼리 저장
-                query_storage_service.save_generation_query(
-                    user_id=user_id,
-                    session_id=session_id,
-                    conversation_id=conversation_id,
-                    persona_id=persona.profile.name,
-                    messages=generation_messages,
-                    response=generation_data,
-                    provider=provider,
-                    tokens_used=response.tokens_used or 0,
-                    cost=response.cost_usd or 0.0
-                )
-                
-                return {
-                    "success": True,
-                    "data": generation_data,
-                    "tokens": response.tokens_used,
-                    "cost": response.cost_usd
-                }
-            except json.JSONDecodeError:
-                return {
-                    "success": False,
-                    "error": "생성 결과 JSON 파싱 실패"
-                }
-        else:
-            return {
-                "success": False,
-                "error": response.error
-            }
+            # 세션 확인을 위한 로그 추가
+            session_check = await session.execute(text("""
+                SELECT id, user_id, session_id, persona_id FROM conversation_sessions 
+                WHERE user_id = :user_id AND session_id = :session_id
+            """), {
+                "user_id": user_id,
+                "session_id": session_id
+            })
+            session_rows = session_check.fetchall()
+            print(f"🔍 세션 검색 결과: {len(session_rows)}개")
+            for row in session_rows:
+                print(f"  - DB id: {row[0]}, user_id: {row[1]}, session_id: {row[2]}, persona_id: {row[3]}")
             
+            result = await session.execute(text("""
+                SELECT c.user_message, c.ai_response, c.created_at
+                FROM conversations c
+                JOIN conversation_sessions cs ON c.session_id = cs.id
+                WHERE cs.user_id = :user_id AND cs.session_id = :session_id
+                ORDER BY c.created_at DESC
+                LIMIT :limit
+            """), {
+                "user_id": user_id,
+                "session_id": session_id,
+                "limit": limit
+            })
+            
+            conversations = []
+            rows = result.fetchall()
+            print(f"🔍 DB에서 조회된 대화 수: {len(rows)}")
+            
+            for i, row in enumerate(rows):
+                conv = {
+                    "user_message": row[0],
+                    "ai_response": row[1],
+                    "created_at": row[2]
+                }
+                conversations.append(conv)
+                print(f"🔍 대화 {i+1}: user_message='{row[0][:50]}...', ai_response='{row[1][:50]}...'")
+            
+            # 시간순으로 정렬 (오래된 것 먼저)
+            final_conversations = list(reversed(conversations))
+            print(f"✅ 최종 반환되는 대화 히스토리 수: {len(final_conversations)}")
+            return final_conversations
+            
+        finally:
+            await session.close()
     except Exception as e:
+        print(f"❌ 대화 히스토리 가져오기 실패: {e}")
+        import traceback
+        traceback.print_exc()
+        return []
+
+async def search_relevant_memories(persona_id: str, user_message: str):
+    """관련 메모리 검색 (페르소나별 기억)"""
+    try:
+        db_manager = PostgreSQLDatabaseManager()
+        session = await db_manager.get_session()
+        
+        try:
+            from sqlalchemy import text
+            # 키워드 기반 메모리 검색 (실제로는 벡터 검색이 더 좋음)
+            keywords = user_message.split()[:5]  # 간단한 키워드 추출
+            
+            result = await session.execute(text("""
+                SELECT id, title, content, keywords, emotional_valence
+                FROM memories
+                WHERE persona_id = :persona_id
+                AND (
+                    content ILIKE ANY(:keywords)
+                    OR keywords::text ILIKE ANY(:keywords)
+                )
+                ORDER BY importance_score DESC, created_at DESC
+                LIMIT 5
+            """), {
+                "persona_id": persona_id,
+                "keywords": [f"%{kw}%" for kw in keywords]
+            })
+            
+            memories = []
+            for row in result.fetchall():
+                memories.append({
+                    "id": row[0],
+                    "title": row[1],
+                    "content": row[2],
+                    "keywords": row[3],
+                    "emotional_valence": row[4]
+                })
+            
+            return memories
+            
+        finally:
+            await session.close()
+    except Exception as e:
+        print(f"메모리 검색 실패: {e}")
+        return []
+
+async def get_relationship_status(user_id: str, persona_id: str):
+    """현재 관계 상태 가져오기 - conversation_sessions 테이블에서"""
+    try:
+        db_manager = PostgreSQLDatabaseManager()
+        session = await db_manager.get_session()
+        
+        try:
+            from sqlalchemy import text
+            result = await session.execute(text("""
+                SELECT 
+                    COALESCE(cs.intimacy_level, 15.0) as intimacy,
+                    COALESCE(cs.trust_level, 20.0) as trust,
+                    COALESCE(cs.affection_level, 15.0) as affection,
+                    COALESCE(cs.respect_level, 50.0) as respect,
+                    COALESCE(cs.attraction_level, 10.0) as attraction,
+                    COALESCE(cs.current_stage, 'acquaintance') as stage
+                FROM conversation_sessions cs
+                WHERE cs.user_id = :user_id AND cs.persona_id = :persona_id
+                AND cs.is_active = true
+                ORDER BY cs.last_interaction_at DESC
+                LIMIT 1
+            """), {
+                "user_id": user_id,
+                "persona_id": persona_id
+            })
+            
+            row = result.fetchone()
+            if row:
+                return {
+                    "intimacy": float(row[0]),
+                    "trust": float(row[1]),
+                    "affection": float(row[2]),
+                    "respect": float(row[3]),
+                    "attraction": float(row[4]),
+                    "stage": row[5]
+                }
+            else:
+                # 기본값 반환
+                return {
+                    "intimacy": 15.0,
+                    "trust": 20.0,
+                    "affection": 15.0,
+                    "respect": 50.0,
+                    "attraction": 10.0,
+                    "stage": "acquaintance"
+                }
+            
+        finally:
+            await session.close()
+    except Exception as e:
+        print(f"관계 상태 가져오기 실패: {e}")
+        # 기본값 반환
         return {
-            "success": False,
-            "error": str(e)
+            "intimacy": 15.0,
+            "trust": 20.0,
+            "affection": 15.0,
+            "respect": 50.0,
+            "attraction": 10.0,
+            "stage": "acquaintance"
         }
 
-async def save_conversation_to_db(user_id, session_id, conversation_id, persona_id, user_message, analysis_data, generation_data):
-    """대화 데이터베이스 저장 (백그라운드 태스크)"""
+async def search_relevant_memories_by_keywords(persona_id: str, keywords: List[str], user_message: str, user_id: str = None, session_id: str = None):
+    """키워드 기반 메모리 검색"""
+    try:
+        print(f"🔍 메모리 검색 함수 진입: persona_id={persona_id}")
+        db_manager = PostgreSQLDatabaseManager()
+        session = await db_manager.get_session()
+        
+        try:
+            from sqlalchemy import text
+            
+            # 키워드와 원본 메시지 단어 조합
+            all_keywords = keywords + user_message.split()[:3]
+            print(f"🔍 검색 키워드: {all_keywords}")
+            
+            # 먼저 memories 테이블 존재 여부 확인
+            table_check = await session.execute(text("""
+                SELECT EXISTS (
+                    SELECT FROM information_schema.tables 
+                    WHERE table_name = 'memories'
+                );
+            """))
+            table_exists = table_check.fetchone()[0]
+            print(f"🔍 memories 테이블 존재: {table_exists}")
+            
+            if not table_exists:
+                print(f"❌ memories 테이블이 존재하지 않음")
+                return []
+            
+            # memories 테이블의 총 개수 확인
+            count_result = await session.execute(text("""
+                SELECT COUNT(*) FROM memories
+            """))
+            total_memories = count_result.fetchone()[0]
+            print(f"🔍 전체 메모리 개수: {total_memories}")
+            
+            result = await session.execute(text("""
+                SELECT m.id, m.title, m.content, m.keywords, m.emotional_valence,
+                       CASE WHEN c.session_id = cs.id THEN 1 ELSE 0 END as same_session
+                FROM memories m
+                LEFT JOIN conversations c ON m.source_conversation_id = c.id
+                LEFT JOIN conversation_sessions cs ON c.session_id = cs.id AND cs.user_id = :user_id AND cs.session_id = :session_id
+                WHERE m.persona_id = :persona_id
+                AND (
+                    m.content ILIKE ANY(:keywords)
+                    OR m.keywords::text ILIKE ANY(:keywords)
+                )
+                ORDER BY same_session DESC, m.importance_score DESC, m.created_at DESC
+                LIMIT 5
+            """), {
+                "persona_id": persona_id,
+                "user_id": user_id or "unknown",
+                "session_id": session_id or "unknown",
+                "keywords": [f"%{kw}%" for kw in all_keywords]
+            })
+            
+            memories = []
+            for row in result.fetchall():
+                memories.append({
+                    "id": row[0],
+                    "title": row[1],
+                    "content": row[2],
+                    "keywords": row[3],
+                    "emotional_valence": row[4]
+                })
+            
+            return memories
+            
+        finally:
+            await session.close()
+    except Exception as e:
+        print(f"키워드 기반 메모리 검색 실패: {e}")
+        return []
+
+async def search_similar_conversations(user_id: str, persona_id: str, topic: str):
+    """유사한 과거 대화 검색"""
     try:
         db_manager = PostgreSQLDatabaseManager()
         session = await db_manager.get_session()
@@ -678,59 +686,430 @@ async def save_conversation_to_db(user_id, session_id, conversation_id, persona_
         try:
             from sqlalchemy import text
             
-            # 사용자 생성/업데이트
-            await session.execute(text("""
-                INSERT INTO users (user_id, user_metadata)
-                VALUES (:user_id, :metadata)
-                ON CONFLICT (user_id) DO UPDATE SET user_metadata = EXCLUDED.user_metadata
+            # 주제가 유사한 대화 검색
+            result = await session.execute(text("""
+                SELECT c.user_message, c.ai_response, c.analysis_primary_emotion, c.created_at
+                FROM conversations c
+                JOIN conversation_sessions cs ON c.session_id = cs.id
+                WHERE cs.user_id = :user_id 
+                AND cs.persona_id = :persona_id
+                AND c.created_at < NOW() - INTERVAL '1 day'
+                ORDER BY c.created_at DESC
+                LIMIT 3
             """), {
                 "user_id": user_id,
-                "metadata": f'{{"source": "web_gui", "persona": "{persona_id}"}}'
+                "persona_id": persona_id
             })
             
-            # 세션 생성/조회
-            result = await session.execute(text("""
-                INSERT INTO conversation_sessions 
-                (user_id, session_id, persona_id, current_stage, intimacy_level)
-                VALUES (:user_id, :session_id, :persona_id, 'friend', 15.0)
-                ON CONFLICT (user_id, session_id) DO UPDATE SET 
-                    persona_id = EXCLUDED.persona_id,
-                    updated_at = NOW()
-                RETURNING id
+            conversations = []
+            for row in result.fetchall():
+                conversations.append({
+                    "user_message": row[0],
+                    "ai_response": row[1],
+                    "emotion": row[2],
+                    "created_at": row[3]
+                })
+            
+            return conversations
+            
+        finally:
+            await session.close()
+    except Exception as e:
+        print(f"유사 대화 검색 실패: {e}")
+        return []
+
+async def get_triggered_events(persona_id: str, event_id: str):
+    """트리거된 이벤트 가져오기"""
+    # 이벤트 시스템이 구현되면 활성화
+    return []
+
+async def call_analysis_llm(persona, user_message, user_id, session_id, conversation_id, 
+                          provider=None, conversation_history=None, relationship_status=None, temperature=0.7):
+    """1차 분석 LLM 호출 - Analysis Service 사용"""
+    try:
+        print(f"🚀 API에서 Analysis Service 호출 시작")
+        
+        # 관계 상태 정보 준비
+        if not relationship_status:
+            relationship_status = {
+                "intimacy": 15.0,
+                "trust": 20.0,
+                "affection": 15.0,
+                "respect": 50.0,
+                "attraction": 10.0,
+                "stage": "acquaintance"
+            }
+        
+        # 대화 히스토리 포맷팅
+        formatted_history = []
+        if conversation_history:
+            for conv in conversation_history[-3:]:  # 최근 3개만
+                # timestamp를 문자열로 변환 (datetime 객체인 경우)
+                timestamp = conv.get('created_at', datetime.now())
+                if hasattr(timestamp, 'isoformat'):
+                    timestamp_str = timestamp.isoformat()
+                else:
+                    timestamp_str = str(timestamp)
+                    
+                formatted_history.append({
+                    "user": conv.get('user_message', ''),
+                    "assistant": conv.get('ai_response', ''),
+                    "timestamp": timestamp_str
+                })
+        
+        # 페르소나 특성 정보 준비
+        persona_traits = {
+            "name": persona.profile.name,
+            "age": persona.profile.age,
+            "occupation": persona.profile.occupation,
+            "mbti": persona.personality.mbti,
+            "relationship_type": persona.profile.relationship_type,
+            "speaking_style": persona.personality.speaking_style.vocabulary if hasattr(persona.personality, 'speaking_style') else "casual"
+        }
+        
+        # 관계 컨텍스트 정보 준비
+        relationship_context = {
+            "intimacy": relationship_status.get('intimacy', 15.0),
+            "trust": relationship_status.get('trust', 20.0), 
+            "affection": relationship_status.get('affection', 15.0),
+            "respect": relationship_status.get('respect', 50.0),
+            "attraction": relationship_status.get('attraction', 10.0),
+            "stage": relationship_status.get('stage', 'acquaintance'),
+            "conversation_count": len(formatted_history)
+        }
+        
+        # Analysis Service 요청 생성
+        analysis_request = ConversationAnalysisRequest(
+            user_message=user_message,
+            persona_id=persona.profile.id,  # Use ID instead of name
+            session_id=session_id,
+            conversation_history=formatted_history,
+            current_stage=relationship_status.get('stage', 'acquaintance'),
+            persona_traits=persona_traits,
+            relationship_context=relationship_context
+        )
+        
+        print(f"✅ ConversationAnalysisRequest 생성 완료")
+        
+        # Analysis Service 호출
+        analysis_result = await analysis_service.analyze_conversation(analysis_request)
+        
+        print(f"✅ Analysis Service 호출 완료: {type(analysis_result)}")
+        
+        # 결과 변환
+        if analysis_result:
+            analysis_data = analysis_result.analysis.model_dump()
+            
+            return {
+                "success": True,
+                "data": analysis_data,
+                "tokens": 0,  # Analysis Service에서 토큰 정보를 별도로 관리
+                "cost": 0.0   # Analysis Service에서 비용 정보를 별도로 관리
+            }
+        else:
+            return {
+                "success": False,
+                "error": "Analysis Service 결과가 None"
+            }
+            
+    except Exception as e:
+        print(f"🚨 API Analysis Service 호출 실패: {e}")
+        import traceback
+        traceback.print_exc()
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+async def call_generation_llm(persona, user_message, analysis_data, user_id, session_id, conversation_id, 
+                            provider=None, temperature=0.7, conversation_history=None, relationship_status=None,
+                            relevant_memories=None, similar_conversations=None, triggered_events=None):
+    """2차 생성 LLM 호출 - Generation Service 사용"""
+    try:
+        print(f"🚀 API에서 Generation Service 호출 시작")
+        
+        # analysis_data를 UserAnalysis 객체로 변환
+        if isinstance(analysis_data, dict):
+            from app.schemas.llm_schemas import UserAnalysis
+            user_analysis = UserAnalysis(**analysis_data)
+        else:
+            user_analysis = analysis_data
+        
+        # 관계 상태 메트릭스 처리
+        if not relationship_status:
+            relationship_status = {
+                "intimacy": 15.0, "trust": 20.0, "affection": 15.0,
+                "respect": 50.0, "attraction": 10.0, "stage": "acquaintance"
+            }
+        
+        # 관계 메트릭스와 스테이지 분리
+        relationship_metrics = {
+            "intimacy": float(relationship_status.get('intimacy', 15.0)),
+            "trust": float(relationship_status.get('trust', 20.0)),
+            "affection": float(relationship_status.get('affection', 15.0)),
+            "respect": float(relationship_status.get('respect', 50.0)),
+            "attraction": float(relationship_status.get('attraction', 10.0))
+        }
+        current_stage = relationship_status.get('stage', 'acquaintance')
+        
+        # 페르소나 프로필 정보 준비
+        persona_profile = {
+            "name": persona.profile.name,
+            "age": persona.profile.age,
+            "occupation": persona.profile.occupation,
+            "relationship_type": persona.profile.relationship_type,
+            "personality": {
+                "mbti": persona.personality.mbti,
+                "traits": {
+                    "positive": [{"trait": trait.trait, "strength": trait.strength} 
+                               for trait in persona.personality.traits.positive[:5]] if hasattr(persona.personality, 'traits') else [],
+                    "negative": [{"trait": trait.trait, "strength": trait.strength} 
+                               for trait in persona.personality.traits.negative[:3]] if hasattr(persona.personality, 'traits') else []
+                },
+                "speaking_style": persona.personality.speaking_style.vocabulary if hasattr(persona.personality, 'speaking_style') else "casual"
+            },
+            "appearance": persona.appearance.model_dump() if hasattr(persona.appearance, 'model_dump') else {},
+            "background": persona.profile.background if hasattr(persona.profile, 'background') else {}
+        }
+        
+        # conversation_history timestamp 변환 처리
+        formatted_conv_history = []
+        if conversation_history:
+            for conv in conversation_history:
+                # datetime 객체를 문자열로 변환
+                conv_formatted = conv.copy()
+                if 'created_at' in conv_formatted and hasattr(conv_formatted['created_at'], 'isoformat'):
+                    conv_formatted['created_at'] = conv_formatted['created_at'].isoformat()
+                formatted_conv_history.append(conv_formatted)
+        
+        # Generation Service 요청 생성
+        generation_request = ResponseGenerationRequest(
+            original_message=user_message,
+            user_analysis=user_analysis,
+            persona_id=persona.profile.id,  # Use ID instead of name
+            session_id=session_id,
+            conversation_id=conversation_id,
+            conversation_history=formatted_conv_history,
+            relationship_metrics=relationship_metrics,
+            current_stage=current_stage,
+            persona_profile=persona_profile,
+            relevant_memories=relevant_memories or [],
+            similar_conversations=similar_conversations or [],
+            triggered_events=triggered_events or [],
+            available_dialogue_hints=[]
+        )
+        
+        # Generation Service 호출
+        generation_result = await generation_service.generate_response(generation_request)
+        
+        # 성공 응답 구성
+        response_data = generation_result.response.model_dump()
+        response_data["image_prompt"] = generation_result.image_prompt
+        
+        return {
+            "success": True,
+            "data": response_data,
+            "tokens": 0,  # Generation Service에서 계산됨
+            "cost": 0.0   # Generation Service에서 계산됨
+        }
+        
+    except Exception as e:
+        print(f"🚨 API Generation Service 호출 실패: {e}")
+        import traceback
+        traceback.print_exc()
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+async def save_conversation_to_db(user_id, session_id, conversation_id, persona_id, user_message, analysis_data, generation_data, image_prompt):
+    """대화 데이터베이스 저장 (백그라운드 태스크)"""
+    try:
+        from app.database.models import PostgreSQLDatabaseManager
+        from sqlalchemy import text
+        import json
+        
+        # 데이터베이스 연결
+        db_manager = PostgreSQLDatabaseManager()
+        session = await db_manager.get_session()
+        
+        try:
+            # 세션의 DB ID 가져오기 (이미 ensure_session_exists에서 생성됨)
+            session_result = await session.execute(text("""
+                SELECT id FROM conversation_sessions 
+                WHERE user_id = :user_id AND session_id = :session_id AND persona_id = :persona_id
             """), {
                 "user_id": user_id,
                 "session_id": session_id,
                 "persona_id": persona_id
             })
-            session_uuid = result.scalar()
             
-            # 대화 저장
+            db_session_id = session_result.fetchone()[0]
+            print(f"🔍 DB session_id: {db_session_id}")
+            
+            # 1. 대화 기록 저장 (이미지 프롬프트 포함)
             await session.execute(text("""
-                INSERT INTO conversations 
-                (id, session_id, user_message, ai_response, 
-                 analysis_primary_emotion, analysis_intent, analysis_confidence,
-                 generation_confidence, image_prompt)
-                VALUES (:conv_id, :session_id, :user_msg, :ai_response,
-                        :emotion, :intent, :analysis_conf, :gen_conf, :img_prompt)
+                INSERT INTO conversations (
+                    id, session_id, user_message, ai_response, 
+                    analysis_primary_emotion, analysis_confidence, generation_confidence,
+                    emotional_state, inner_thoughts, image_prompt, created_at
+                )
+                VALUES (
+                    :id, :session_id, :user_message, :ai_response, 
+                    :analysis_primary_emotion, :analysis_confidence, :generation_confidence,
+                    :emotional_state, :inner_thoughts, :image_prompt, NOW()
+                )
             """), {
-                "conv_id": conversation_id,
-                "session_id": session_uuid,
-                "user_msg": user_message,
-                "ai_response": generation_data["main_response"],
-                "emotion": analysis_data.get('primary_emotion', '중립'),
-                "intent": analysis_data.get('intent', '대화'),
-                "analysis_conf": analysis_data.get('confidence', 0.85),
-                "gen_conf": 0.90,
-                "img_prompt": generation_data["image_prompt"]
+                "id": conversation_id,
+                "session_id": db_session_id,  # DB session_id (UUID) 사용
+                "user_message": user_message,
+                "ai_response": generation_data.get("main_response", ""),
+                "analysis_primary_emotion": analysis_data.get("primary_emotion", "neutral"),
+                "analysis_confidence": analysis_data.get("confidence", 0.8),
+                "generation_confidence": 0.9,
+                "emotional_state": generation_data.get("emotional_state", "neutral"),
+                "inner_thoughts": generation_data.get("inner_thoughts", ""),
+                "image_prompt": image_prompt
             })
             
+            # 2. 관계 상태 업데이트
+            if analysis_data:
+                # 현재 관계 상태 조회
+                current_result = await session.execute(text("""
+                    SELECT intimacy_level, trust_level, affection_level, respect_level, attraction_level
+                    FROM conversation_sessions 
+                    WHERE user_id = :user_id AND persona_id = :persona_id AND is_active = true
+                    ORDER BY last_interaction_at DESC LIMIT 1
+                """), {"user_id": user_id, "persona_id": persona_id})
+                
+                current_row = current_result.fetchone()
+                if current_row:
+                    # 현재 값들
+                    current_intimacy = float(current_row[0])
+                    current_trust = float(current_row[1])
+                    current_affection = float(current_row[2])
+                    current_respect = float(current_row[3])
+                    current_attraction = float(current_row[4])
+                    
+                    # 원시 영향도 가져오기
+                    raw_intimacy_impact = analysis_data.get("intimacy_impact", 0.0)
+                    raw_trust_impact = analysis_data.get("trust_impact", 0.0)
+                    raw_affection_impact = analysis_data.get("affection_impact", 0.0)
+                    raw_respect_impact = analysis_data.get("respect_impact", 0.0)
+                    raw_attraction_impact = analysis_data.get("attraction_impact", 0.0)
+                    
+                    # 변화량 제한 (현실적인 발전을 위해)
+                    def limit_change(impact, current_value):
+                        # 관계 수치가 높을수록 변화 저항 증가
+                        resistance_factor = 1 - (current_value / 200)  # 100에 가까울수록 저항 증가
+                        limited_impact = impact * max(0.1, resistance_factor)
+                        
+                        # 절대 한계: 한 번에 최대 2.0까지만 변화
+                        return max(-2.0, min(2.0, limited_impact))
+                    
+                    # 제한된 영향도 적용
+                    limited_intimacy_impact = limit_change(raw_intimacy_impact, current_intimacy)
+                    limited_trust_impact = limit_change(raw_trust_impact, current_trust)
+                    limited_affection_impact = limit_change(raw_affection_impact, current_affection)
+                    limited_respect_impact = limit_change(raw_respect_impact, current_respect)
+                    limited_attraction_impact = limit_change(raw_attraction_impact, current_attraction)
+                    
+                    print(f"🔍 변화량 조정: intimacy {raw_intimacy_impact:.1f}→{limited_intimacy_impact:.1f}, trust {raw_trust_impact:.1f}→{limited_trust_impact:.1f}")
+                    
+                    # 새로운 값 계산
+                    new_intimacy = current_intimacy + limited_intimacy_impact
+                    new_trust = current_trust + limited_trust_impact
+                    new_affection = current_affection + limited_affection_impact
+                    new_respect = current_respect + limited_respect_impact
+                    new_attraction = current_attraction + limited_attraction_impact
+                    
+                    # 범위 제한 (0-100)
+                    new_intimacy = max(0, min(100, new_intimacy))
+                    new_trust = max(0, min(100, new_trust))
+                    new_affection = max(0, min(100, new_affection))
+                    new_respect = max(0, min(100, new_respect))
+                    new_attraction = max(0, min(100, new_attraction))
+                    
+                    # 관계 단계 계산
+                    current_stage = determine_relationship_stage(new_intimacy, new_trust, new_affection, new_respect, new_attraction)
+                    
+                    print(f"🔄 관계 수치 업데이트: intimacy={new_intimacy:.1f}, trust={new_trust:.1f}, affection={new_affection:.1f}")
+                    print(f"  새로운 관계 단계: {current_stage}")
+                    
+                    # 관계 상태 업데이트 (관계 단계 포함)
+                    await session.execute(text("""
+                        UPDATE conversation_sessions 
+                        SET intimacy_level = :intimacy, trust_level = :trust, affection_level = :affection,
+                            respect_level = :respect, attraction_level = :attraction, 
+                            current_stage = :current_stage, last_interaction_at = NOW()
+                        WHERE user_id = :user_id AND persona_id = :persona_id AND is_active = true
+                    """), {
+                        "intimacy": new_intimacy,
+                        "trust": new_trust,
+                        "affection": new_affection,
+                        "respect": new_respect,
+                        "attraction": new_attraction,
+                        "current_stage": current_stage,
+                        "user_id": user_id,
+                        "persona_id": persona_id
+                    })
+            
             await session.commit()
+            print(f"✅ 대화 및 관계 상태 저장 완료")
             
         except Exception as e:
             await session.rollback()
             print(f"❌ DB 저장 실패: {e}")
         finally:
             await session.close()
+        
+        # 3. 메모리 자동 저장 (중요한 순간이거나 메모리 저장이 필요한 경우)
+        if analysis_data and (analysis_data.get("is_important_moment", False) or analysis_data.get("requires_memory_storage", False)):
+            try:
+                print(f"💾 메모리 자동 저장 시작: user_id={user_id}, is_important={analysis_data.get('is_important_moment')}, requires_storage={analysis_data.get('requires_memory_storage')}")
+                
+                from app.services.database_service import DatabaseService
+                from app.schemas.llm_schemas import ConversationAnalysisResponse, UserAnalysis
+                
+                # ConversationAnalysisResponse 객체 재구성
+                analysis_obj = UserAnalysis(
+                    primary_emotion=analysis_data.get("primary_emotion", "neutral"),
+                    emotion_intensity=analysis_data.get("emotion_intensity", 0.5),
+                    intent=analysis_data.get("intent", "casual_talk"),
+                    topic=analysis_data.get("topic", "other"),
+                    intimacy_impact=analysis_data.get("intimacy_impact", 0.0),
+                    trust_impact=analysis_data.get("trust_impact", 0.0),
+                    affection_impact=analysis_data.get("affection_impact", 0.0),
+                    respect_impact=analysis_data.get("respect_impact", 0.0),
+                    attraction_impact=analysis_data.get("attraction_impact", 0.0),
+                    impact_reason=analysis_data.get("impact_reason", ""),
+                    keywords=analysis_data.get("keywords", []),
+                    mentioned_topics=analysis_data.get("mentioned_topics", []),
+                    requires_memory_storage=analysis_data.get("requires_memory_storage", False),
+                    is_important_moment=analysis_data.get("is_important_moment", False),
+                    triggers_event=analysis_data.get("triggers_event", None)
+                )
+                
+                analysis_response = ConversationAnalysisResponse(
+                    analysis=analysis_obj,
+                    confidence_score=analysis_data.get("confidence_score", 0.85),
+                    processing_notes=analysis_data.get("processing_notes", None)
+                )
+                
+                db_service = DatabaseService()
+                memory_id = await db_service.save_memory_from_conversation(
+                    user_id=user_id,
+                    persona_id=persona_id,
+                    conversation_id=conversation_id,
+                    content=user_message,
+                    analysis_result=analysis_response
+                )
+                print(f"✅ 메모리 저장 완료: memory_id={memory_id}")
+                
+            except Exception as memory_error:
+                print(f"❌ 메모리 저장 실패: {memory_error}")
+                import traceback
+                traceback.print_exc()
             
     except Exception as e:
         print(f"❌ DB 연결 실패: {e}")

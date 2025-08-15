@@ -12,14 +12,28 @@ from enum import Enum
 
 class EmotionType(str, Enum):
     """감정 타입"""
+    # 긍정적 감정
     HAPPY = "happy"
-    SAD = "sad"
-    ANGRY = "angry"
     EXCITED = "excited"
-    NERVOUS = "nervous"
     ROMANTIC = "romantic"
     FRIENDLY = "friendly"
+    CARING = "caring"
+    PLAYFUL = "playful"
+    CONFIDENT = "confident"
+    CONTENT = "content"
+    CALM = "calm"
+    
+    # 부정적 감정
+    SAD = "sad"
+    ANGRY = "angry"
+    NERVOUS = "nervous"
     CONFUSED = "confused"
+    SHY = "shy"
+    WORRIED = "worried"
+    FRUSTRATED = "frustrated"
+    DISAPPOINTED = "disappointed"
+    
+    # 중성/기타
     SURPRISED = "surprised"
     NEUTRAL = "neutral"
 
@@ -334,6 +348,7 @@ class ResponseGenerationRequest(BaseModel):
     # 페르소나 정보
     persona_id: str = Field(..., description="페르소나 ID")
     session_id: str = Field(..., description="세션 ID")
+    conversation_id: Optional[str] = Field(None, description="대화 ID")
     
     # 관계 상태
     current_stage: str = Field(..., description="현재 관계 단계")
@@ -459,6 +474,12 @@ class LLMResponse(BaseModel):
     tokens_used: Optional[int] = Field(None, ge=0, description="사용된 토큰")
     processing_time_ms: Optional[int] = Field(None, ge=0, description="처리 시간")
     cost_usd: Optional[float] = Field(None, ge=0.0, description="비용")
+    
+    # 캐싱 최적화 관련 정보
+    cache_hit: Optional[bool] = Field(None, description="캐시 히트 여부")
+    cached_tokens: Optional[int] = Field(None, ge=0, description="캐시된 토큰 수")
+    fresh_tokens: Optional[int] = Field(None, ge=0, description="새로 생성된 토큰 수")
+    cache_savings_usd: Optional[float] = Field(None, ge=0.0, description="캐시로 절약된 비용")
 
 
 # 스키마 검증을 위한 유틸리티 함수들
