@@ -126,9 +126,15 @@ class Conversation(Base):
     conversation_hints = Column(JSONB)
     inner_thoughts = Column(Text)
     
-    # 이미지 정보
+    # 이미지 생성 정보
+    image_generation_enabled = Column(Boolean, default=False)
     image_prompt = Column(Text)
-    image_url = Column(Text)
+    image_file_path = Column(Text)  # 로컬 저장 경로
+    image_file_name = Column(String(255))  # 파일명
+    image_url = Column(Text)  # 외부 URL (OpenAI)
+    image_provider = Column(String(20))  # 'openai' or 'gemini'
+    image_model = Column(String(100))  # 사용된 모델명
+    image_generation_cost = Column(DECIMAL(8, 6))  # 이미지 생성 비용
     
     # 생성 메타데이터
     generation_confidence = Column(DECIMAL(3,2))
@@ -198,14 +204,15 @@ class Memory(Base):
 # ===== 3. 비용 추적 시스템 =====
 
 class LLMAPICall(Base):
-    """LLM API 호출 기록 테이블"""
+    """LLM/이미지 API 호출 기록 테이블 (통합)"""
     __tablename__ = 'llm_api_calls'
     
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     
     # 호출 정보
     request_id = Column(String(255), unique=True, nullable=False)
-    call_stage = Column(Integer, nullable=False)  # 1: 분석, 2: 생성
+    call_type = Column(String(20), nullable=False)  # 'llm' or 'image'
+    call_stage = Column(Integer)  # LLM: 1(분석), 2(생성) | 이미지: NULL
     
     # 사용자/세션 정보 (optional - 삭제되어도 비용 기록은 유지)
     user_id = Column(String(255))  # NO FK - 사용자 삭제해도 비용 기록 유지
@@ -216,15 +223,22 @@ class LLMAPICall(Base):
     provider = Column(String(50), nullable=False)
     model_name = Column(String(100), nullable=False)
     
-    # 토큰 및 비용 정보
-    input_tokens = Column(Integer, nullable=False, default=0)
-    output_tokens = Column(Integer, nullable=False, default=0)
-    # total_tokens는 generated column으로 schema.sql에서 정의
+    # 토큰 및 비용 정보 (LLM용)
+    input_tokens = Column(Integer, default=0)  # 이미지는 NULL
+    output_tokens = Column(Integer, default=0)  # 이미지는 NULL
+    cost_per_input_token = Column(DECIMAL(12, 9))  # 이미지는 NULL
+    cost_per_output_token = Column(DECIMAL(12, 9))  # 이미지는 NULL
     
-    # 비용 정보 (매우 정밀한 decimal)
-    cost_per_input_token = Column(DECIMAL(12, 9), nullable=False)
-    cost_per_output_token = Column(DECIMAL(12, 9), nullable=False)
-    # input_cost, output_cost, total_cost는 generated columns
+    # 직접 비용 정보 (공통)
+    total_cost_usd = Column(DECIMAL(8, 6), nullable=False)  # 실제 청구 비용
+    
+    # 이미지 생성용 추가 정보 (call_type='image'일 때만 사용)
+    image_prompt = Column(Text)
+    image_size = Column(String(20))  # "1024x1024"
+    image_quality = Column(String(20))  # "standard", "hd"
+    image_aspect_ratio = Column(String(10))  # "1:1", "16:9"
+    image_file_path = Column(Text)
+    image_file_name = Column(String(255))
     
     # 성능 정보
     processing_time_ms = Column(Integer)
@@ -242,8 +256,10 @@ class LLMAPICall(Base):
         Index('idx_llm_calls_date', 'call_date'),
         Index('idx_llm_calls_user', 'user_id', 'call_date'),
         Index('idx_llm_calls_provider', 'provider', 'model_name', 'call_date'),
+        Index('idx_llm_calls_type', 'call_type', 'call_date'),
         Index('idx_llm_calls_stage', 'call_stage', 'call_date'),
         Index('idx_llm_calls_conversation', 'conversation_id'),
+        Index('idx_llm_calls_success', 'response_success', 'call_date'),
     )
 
 
@@ -261,18 +277,28 @@ class DailyCostSummary(Base):
     provider = Column(String(50), nullable=False)
     model_name = Column(String(100), nullable=False)
     
-    # 집계 정보
+    # API 호출 집계 정보
     total_calls = Column(Integer, nullable=False, default=0)
-    stage_1_calls = Column(Integer, nullable=False, default=0)
-    stage_2_calls = Column(Integer, nullable=False, default=0)
     
-    total_input_tokens = Column(Integer, nullable=False, default=0)  # BIGINT in schema
+    # LLM 호출 정보
+    llm_calls = Column(Integer, nullable=False, default=0)
+    stage_1_calls = Column(Integer, nullable=False, default=0)  # LLM 분석
+    stage_2_calls = Column(Integer, nullable=False, default=0)  # LLM 생성
+    
+    # 이미지 호출 정보
+    image_calls = Column(Integer, nullable=False, default=0)
+    
+    # 토큰 정보 (LLM만)
+    total_input_tokens = Column(Integer, nullable=False, default=0)
     total_output_tokens = Column(Integer, nullable=False, default=0)
     total_tokens = Column(Integer, nullable=False, default=0)
     
+    # 비용 정보 (통합)
     total_cost = Column(DECIMAL(10, 6), nullable=False, default=0)
+    llm_cost = Column(DECIMAL(10, 6), nullable=False, default=0)
     stage_1_cost = Column(DECIMAL(10, 6), nullable=False, default=0)
     stage_2_cost = Column(DECIMAL(10, 6), nullable=False, default=0)
+    image_cost = Column(DECIMAL(10, 6), nullable=False, default=0)
     
     # 메타데이터
     created_at = Column(DateTime(timezone=True), server_default=func.now())

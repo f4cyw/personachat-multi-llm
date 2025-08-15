@@ -129,6 +129,8 @@ secrets/
 *.key
 *.p12
 *.pfx
+service-account-key.json
+*service-account*.json
 
 # Docker
 .dockerignore
@@ -206,3 +208,6 @@ checkpoints/
 
 # Query logs (저장된 LLM 쿼리들 - 개인정보 보호)
 queries/
+
+# Generated images (사용자 생성 이미지 - 개인정보 보호)
+generated_images/

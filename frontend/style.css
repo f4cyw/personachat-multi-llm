@@ -5,6 +5,57 @@
     box-sizing: border-box;
 }
 
+/* 토글 스위치 스타일 */
+.toggle-switch {
+    position: relative;
+    display: inline-block;
+    width: 50px;
+    height: 24px;
+}
+
+.toggle-switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.toggle-slider {
+    position: absolute;
+    cursor: pointer;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: #ccc;
+    border-radius: 24px;
+    transition: 0.3s;
+}
+
+.toggle-slider:before {
+    position: absolute;
+    content: "";
+    height: 18px;
+    width: 18px;
+    left: 3px;
+    bottom: 3px;
+    background-color: white;
+    border-radius: 50%;
+    transition: 0.3s;
+}
+
+.toggle-switch input:checked + .toggle-slider {
+    background-color: #74b9ff;
+}
+
+.toggle-switch input:checked + .toggle-slider:before {
+    transform: translateX(26px);
+}
+
+.toggle-switch input:disabled + .toggle-slider {
+    background-color: #ddd;
+    cursor: not-allowed;
+}
+
 body {
     font-family: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
     background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
@@ -352,6 +403,7 @@ body {
     display: flex;
     align-items: flex-start;
     gap: 12px;
+    transition: all 0.3s ease;
 }
 
 .message.user {
@@ -418,6 +470,106 @@ body {
 .message-cost {
     font-size: 0.75rem;
     font-weight: 500;
+}
+
+/* 로딩 메시지 스타일 */
+.message.loading-message .message-content {
+    background: linear-gradient(135deg, #f8f9fa, #e9ecef);
+    border: 2px dashed #dee2e6;
+    color: #6c757d;
+}
+
+.message-content.loading {
+    position: relative;
+    padding: 20px;
+}
+
+/* 타이핑 인디케이터 */
+.typing-indicator {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 8px;
+}
+
+.typing-indicator span {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: #74b9ff;
+    animation: typing-bounce 1.4s infinite ease-in-out;
+}
+
+.typing-indicator span:nth-child(1) {
+    animation-delay: -0.32s;
+}
+
+.typing-indicator span:nth-child(2) {
+    animation-delay: -0.16s;
+}
+
+.typing-indicator span:nth-child(3) {
+    animation-delay: 0s;
+}
+
+@keyframes typing-bounce {
+    0%, 80%, 100% {
+        transform: scale(0.8);
+        opacity: 0.5;
+    }
+    40% {
+        transform: scale(1);
+        opacity: 1;
+    }
+}
+
+.loading-text {
+    font-style: italic;
+    margin-bottom: 8px;
+    font-size: 0.95rem;
+}
+
+/* 이미지 로딩 플레이스홀더 */
+.image-loading-placeholder {
+    background: linear-gradient(135deg, #f1f3f4, #e8eaed);
+    border: 2px dashed #dadce0;
+    border-radius: 8px;
+    padding: 20px;
+    text-align: center;
+    color: #5f6368;
+    margin-top: 10px;
+    position: relative;
+    overflow: hidden;
+}
+
+.image-loading-placeholder::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: -100%;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(
+        90deg,
+        transparent,
+        rgba(255, 255, 255, 0.4),
+        transparent
+    );
+    animation: shimmer 2s infinite;
+}
+
+@keyframes shimmer {
+    0% {
+        left: -100%;
+    }
+    100% {
+        left: 100%;
+    }
+}
+
+.image-loading-placeholder i {
+    margin-right: 8px;
+    font-size: 1.1rem;
+    color: #74b9ff;
 }
 
 /* 이미지 프롬프트 섹션 */
@@ -704,6 +856,105 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
     background: #a1a1a1;
+}
+
+/* 이미지 생성 토글 */
+.chat-input-options {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    padding: 8px 0;
+    margin-bottom: 8px;
+    border-bottom: 1px solid #eee;
+}
+
+.image-generation-toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    opacity: 0.7;
+    transition: opacity 0.3s ease;
+}
+
+.image-generation-toggle.enabled {
+    opacity: 1;
+}
+
+.toggle-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.9rem;
+    color: #666;
+    user-select: none;
+}
+
+.toggle-label i {
+    color: #74b9ff;
+}
+
+/* 이미지 표시 스타일 */
+.message-image {
+    margin-top: 10px;
+    max-width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    position: relative;
+}
+
+.message-image img {
+    width: 100%;
+    height: auto;
+    display: block;
+    border-radius: 8px;
+}
+
+.image-provider {
+    position: absolute;
+    bottom: 8px;
+    right: 8px;
+    background: rgba(0, 0, 0, 0.7);
+    color: white;
+    padding: 4px 8px;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.image-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: #f8f9fa;
+    border-radius: 8px;
+    margin-top: 10px;
+    color: #666;
+    font-size: 0.9rem;
+}
+
+.image-loading i {
+    margin-right: 8px;
+    animation: spin 1s linear infinite;
+}
+
+.image-error {
+    padding: 10px;
+    background: #ffe6e6;
+    border: 1px solid #ffcccc;
+    border-radius: 8px;
+    margin-top: 10px;
+    color: #d63031;
+    font-size: 0.9rem;
+    text-align: center;
+}
+
+@keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
 }
 
 /* 애니메이션 */

@@ -20,6 +20,7 @@ class PersonaChatApp {
         this.bindEvents();
         this.loadPersonas();
         this.updateStats();
+        this.loadSettings();
     }
     
     /**
@@ -48,6 +49,9 @@ class PersonaChatApp {
         this.imagePromptSection = document.getElementById('imagePromptSection');
         this.imagePromptContent = document.getElementById('imagePromptContent');
         this.toggleImagePrompt = document.getElementById('toggleImagePrompt');
+        
+        // 이미지 생성 토글
+        this.imageGenerationToggle = document.getElementById('imageGenerationToggle');
         
         // 모달 및 오버레이
         this.loadingOverlay = document.getElementById('loadingOverlay');
@@ -97,6 +101,11 @@ class PersonaChatApp {
         
         // 이미지 프롬프트 토글
         this.toggleImagePrompt.addEventListener('click', () => this.toggleImagePromptVisibility());
+        
+        // 이미지 생성 토글
+        this.imageGenerationToggle.addEventListener('change', (e) => {
+            this.updateImageGenerationToggle();
+        });
         
         // 모달 닫기
         this.modalClose.addEventListener('click', () => this.hideErrorModal());
@@ -241,6 +250,7 @@ class PersonaChatApp {
     enableChat() {
         this.messageInput.disabled = false;
         this.sendBtn.disabled = false;
+        this.imageGenerationToggle.disabled = false;
         this.inputStatus.textContent = '메시지를 입력하세요...';
         this.messageInput.focus();
     }
@@ -251,7 +261,29 @@ class PersonaChatApp {
     disableChat() {
         this.messageInput.disabled = true;
         this.sendBtn.disabled = true;
+        this.imageGenerationToggle.disabled = true;
         this.inputStatus.textContent = '페르소나를 선택하면 대화를 시작할 수 있습니다.';
+    }
+    
+    /**
+     * 로딩 중 채팅 비활성화
+     */
+    disableChatDuringLoading() {
+        this.messageInput.disabled = true;
+        this.sendBtn.disabled = true;
+        this.imageGenerationToggle.disabled = true;
+    }
+    
+    /**
+     * 로딩 후 채팅 활성화
+     */
+    enableChatAfterLoading() {
+        if (this.selectedPersona) {
+            this.messageInput.disabled = false;
+            this.sendBtn.disabled = false;
+            this.imageGenerationToggle.disabled = false;
+            this.messageInput.focus();
+        }
     }
     
     /**
@@ -328,22 +360,45 @@ class PersonaChatApp {
         
         try {
             this.isLoading = true;
-            this.showLoading('AI가 응답을 생성하는 중...');
+            this.disableChatDuringLoading();
             
             // 사용자 메시지 표시
             this.addMessage('user', message);
             this.messageInput.value = '';
             this.autoResizeTextarea();
             
+            // 이미지 생성 여부에 따른 로딩 메시지
+            const isImageGenerationEnabled = this.imageGenerationToggle.checked;
+            const loadingText = isImageGenerationEnabled ? 
+                '응답과 이미지를 생성하고 있어요...' : 
+                '응답을 생성하고 있어요...';
+            
+            // AI 로딩 메시지 표시 (나중에 교체될 임시 메시지)
+            const loadingMessageElement = this.addLoadingMessage(loadingText, isImageGenerationEnabled);
+            
             // API 호출
             const response = await this.callChatAPI(message);
             
+            // 로딩 메시지 제거
+            this.removeLoadingMessage(loadingMessageElement);
+            
             if (response.success) {
                 // AI 응답 표시
-                this.addMessage('assistant', response.data.ai_response, {
+                const messageMetadata = {
                     cost: response.data.total_cost,
                     emotion: response.data.ai_emotion
-                });
+                };
+                
+                // 이미지가 있으면 추가
+                if (response.data.image_file_path || response.data.image_url) {
+                    messageMetadata.image = {
+                        file_path: response.data.image_file_path,
+                        url: response.data.image_url,
+                        provider: response.data.image_provider
+                    };
+                }
+                
+                this.addMessage('assistant', response.data.ai_response, messageMetadata);
                 
                 // 이미지 프롬프트 표시
                 if (response.data.image_prompt) {
@@ -362,13 +417,20 @@ class PersonaChatApp {
             
         } catch (error) {
             console.error('메시지 전송 실패:', error);
+            
+            // 기존 로딩 메시지가 있다면 제거
+            const existingLoading = this.chatMessages.querySelector('.loading-message');
+            if (existingLoading) {
+                this.removeLoadingMessage(existingLoading);
+            }
+            
             this.addMessage('assistant', '네트워크 오류가 발생했습니다. 잠시 후 다시 시도해주세요.', {
                 error: true
             });
             this.showError('네트워크 연결을 확인해주세요.');
         } finally {
             this.isLoading = false;
-            this.hideLoading();
+            this.enableChatAfterLoading();
         }
     }
     
@@ -382,7 +444,8 @@ class PersonaChatApp {
             user_message: message,
             persona_id: this.selectedPersona.id,
             llm_provider: this.settings.provider,
-            temperature: this.settings.temperature
+            temperature: this.settings.temperature,
+            image_generation_enabled: this.imageGenerationToggle.checked
         };
         
         const response = await fetch(`${this.apiBase}/chat/send`, {
@@ -430,10 +493,16 @@ class PersonaChatApp {
             metaInfo += `<span class="message-emotion">${metadata.emotion}</span>`;
         }
         
+        let imageHTML = '';
+        if (metadata.image) {
+            imageHTML = this.createImageHTML(metadata.image);
+        }
+        
         messageDiv.innerHTML = `
             <div class="message-avatar">${avatar}</div>
             <div class="message-content ${metadata.error ? 'error' : ''}">
                 <div class="message-text">${this.formatMessage(content)}</div>
+                ${imageHTML}
                 <div class="message-meta">
                     <span class="message-time">${timestamp}</span>
                     ${metaInfo}
@@ -483,6 +552,66 @@ class PersonaChatApp {
     formatMessage(message) {
         // 줄바꿈을 <br>로 변환
         return message.replace(/\n/g, '<br>');
+    }
+    
+    /**
+     * 로딩 메시지 추가
+     */
+    addLoadingMessage(text, hasImageGeneration = false) {
+        // 환영 메시지 제거
+        const welcomeMessage = this.chatMessages.querySelector('.welcome-message');
+        if (welcomeMessage) {
+            welcomeMessage.remove();
+        }
+        
+        const messageDiv = document.createElement('div');
+        messageDiv.className = 'message assistant loading-message';
+        
+        const avatar = this.selectedPersona?.name?.charAt(0) || '<i class="fas fa-robot"></i>';
+        const timestamp = new Date().toLocaleTimeString('ko-KR', {
+            hour: '2-digit',
+            minute: '2-digit'
+        });
+        
+        // 이미지 생성 로딩 플레이스홀더
+        const imageLoadingHTML = hasImageGeneration ? 
+            '<div class="image-loading-placeholder"><i class="fas fa-image"></i> 이미지 생성 중...</div>' : '';
+        
+        messageDiv.innerHTML = `
+            <div class="message-avatar">${avatar}</div>
+            <div class="message-content loading">
+                <div class="typing-indicator">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </div>
+                <div class="loading-text">${text}</div>
+                ${imageLoadingHTML}
+                <div class="message-meta">
+                    <span class="message-time">${timestamp}</span>
+                </div>
+            </div>
+        `;
+        
+        this.chatMessages.appendChild(messageDiv);
+        this.scrollToBottom();
+        
+        return messageDiv;
+    }
+    
+    /**
+     * 로딩 메시지 제거
+     */
+    removeLoadingMessage(messageElement) {
+        if (messageElement && messageElement.parentNode) {
+            messageElement.style.opacity = '0';
+            messageElement.style.transform = 'translateY(-10px)';
+            setTimeout(() => {
+                if (messageElement.parentNode) {
+                    messageElement.parentNode.removeChild(messageElement);
+                }
+            }, 300);
+        }
     }
     
     /**
@@ -549,20 +678,18 @@ class PersonaChatApp {
     }
     
     /**
-     * 로딩 표시
+     * 로딩 표시 (레거시 - 필요시에만 사용)
      */
     showLoading(text = 'AI가 응답을 생성하는 중...') {
         this.loadingText.textContent = text;
         this.loadingOverlay.classList.add('show');
-        this.sendBtn.disabled = true;
     }
     
     /**
-     * 로딩 숨김
+     * 로딩 숨김 (레거시 - 필요시에만 사용)
      */
     hideLoading() {
         this.loadingOverlay.classList.remove('show');
-        this.sendBtn.disabled = false;
     }
     
     /**
@@ -571,7 +698,12 @@ class PersonaChatApp {
     showPersonaLoading() {
         this.personaList.innerHTML = `
             <div class="persona-card loading">
-                <i class="fas fa-spinner fa-spin"></i> 페르소나 로딩 중...
+                <div class="typing-indicator">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </div>
+                <span style="margin-left: 10px;">페르소나 로딩 중...</span>
             </div>
         `;
     }
@@ -654,6 +786,49 @@ class PersonaChatApp {
      */
     generateSessionId() {
         return `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    }
+    
+    /**
+     * 이미지 HTML 생성
+     */
+    createImageHTML(imageData) {
+        if (!imageData) return '';
+        
+        // 이미지 URL 생성 (로컬 파일 또는 외부 URL)
+        let imageUrl = '';
+        if (imageData.file_path) {
+            // 로컬 파일 경로를 웹 URL로 변환
+            imageUrl = imageData.file_path.replace('./generated_images/', '/generated_images/');
+        } else if (imageData.url) {
+            // 외부 URL (OpenAI 등)
+            imageUrl = imageData.url;
+        }
+        
+        if (!imageUrl) return '';
+        
+        const providerIcon = imageData.provider === 'openai' ? 'fas fa-robot' : 'fas fa-image';
+        
+        return `
+            <div class="message-image">
+                <img src="${imageUrl}" alt="Generated Image" loading="lazy" 
+                     onerror="this.parentElement.innerHTML='<div class=\\'image-error\\'>이미지를 로드할 수 없습니다</div>'">
+                <div class="image-provider">
+                    <i class="${providerIcon}"></i> ${imageData.provider}
+                </div>
+            </div>
+        `;
+    }
+    
+    /**
+     * 이미지 생성 토글 업데이트
+     */
+    updateImageGenerationToggle() {
+        const toggleContainer = document.querySelector('.image-generation-toggle');
+        if (this.imageGenerationToggle.checked) {
+            toggleContainer.classList.add('enabled');
+        } else {
+            toggleContainer.classList.remove('enabled');
+        }
     }
 }
 
