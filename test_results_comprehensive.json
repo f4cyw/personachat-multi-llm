@@ -1,0 +1,30 @@
+[
+  {
+    "provider": "gemini",
+    "model": "gemini-2.5-flash",
+    "success": true,
+    "response_received": true,
+    "json_parsing_success": true,
+    "required_fields_present": true,
+    "tokens_used": 914,
+    "cost": 7.05e-05,
+    "processing_time_ms": 5516.509,
+    "errors": [],
+    "database_storage_success": true,
+    "cost_calculation_accurate": true
+  },
+  {
+    "provider": "openrouter",
+    "model": "openai/gpt-4o-mini",
+    "success": true,
+    "response_received": true,
+    "json_parsing_success": true,
+    "required_fields_present": true,
+    "tokens_used": 644,
+    "cost": 0.00018705,
+    "processing_time_ms": 4218.917,
+    "errors": [],
+    "database_storage_success": true,
+    "cost_calculation_accurate": true
+  }
+]

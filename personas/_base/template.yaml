@@ -1,0 +1,22 @@
+# 페르소나 템플릿 - 복사해서 사용하세요
+persona:
+  id: "unique_persona_id"
+  name: "페르소나 이름"
+  age: 25
+  gender: "female"
+  birthday: "03-15"
+  occupation: "직업"
+  location: "서울"
+  nationality: "한국"
+  language: ["korean"]
+  
+  background:
+    childhood: "어린 시절 이야기"
+    education: "대학교 졸업"
+    family: "가족 관계"
+    past_relationships: "과거 연애 경험"
+    life_events: 
+      - "중요한 인생 사건"
+  
+  initial_relationship: "stranger"
+  relationship_type: "romantic" # romantic/friendship/professional

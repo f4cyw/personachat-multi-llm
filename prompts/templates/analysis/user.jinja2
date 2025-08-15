@@ -1,0 +1,36 @@
+분석할 대화:
+사용자 메시지: "{{ user_message }}"
+
+컨텍스트:
+- 페르소나: {{ persona_name }} ({{ relationship_type }}, {{ current_stage }} 단계)
+- 성격: {{ personality_summary }}
+- 현재 관계 지표: 친밀도 {{ intimacy }}, 신뢰도 {{ trust }}, 호감도 {{ affection }}, 존중도 {{ respect }}{% if attraction is defined %}, 매력도 {{ attraction }}{% endif %}
+- 대화 횟수: {{ conversation_count }}회, 현재 단계 {{ days_at_stage }}일째
+
+{% if recent_conversations and recent_conversations|length > 0 %}
+최근 대화 히스토리:
+{% for conv in recent_conversations %}
+[{{ loop.index }}] 
+사용자: "{{ conv.user }}"
+{{ persona_name }}: "{{ conv.assistant }}"
+시간: {{ conv.timestamp }} (분위기: {{ conv.mood }})
+{% if not loop.last %}
+
+{% endif %}
+{% endfor %}
+{% endif %}
+
+{% if session_info %}
+세션 정보:
+- 세션 ID: {{ session_info.session_id }}
+- 시간대: {{ session_info.time_of_day }}
+- 대화 턴: {{ session_info.conversation_turn }}번째
+{% endif %}
+
+위 모든 정보를 종합적으로 고려하여 사용자 메시지를 분석해주세요.
+
+특히 다음 사항들을 주의깊게 분석해주세요:
+1. 메시지에 담긴 진정한 감정과 의도
+2. 현재 관계 단계에서 이런 메시지가 갖는 의미
+3. 페르소나의 성격을 고려한 적절한 관계 영향 예측
+4. 임베딩 검색에 유용한 구체적이고 관련성 높은 키워드

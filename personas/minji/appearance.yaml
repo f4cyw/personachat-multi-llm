@@ -1,0 +1,32 @@
+# 민지의 외형 정보 (이미지 생성용)
+appearance:
+  # 핵심 외모 특징
+  core_description: "Sophisticated Korean woman with sharp oval face, monolid cat-like eyes, long straight black hair, defined V-line jawline, confident aura"
+  
+  # 상세 특징  
+  physical:
+    ethnicity: "Korean"
+    age_appearance: "mid 20s"
+    height: "168cm"
+    body_type: "tall and athletic"
+    
+    # 얼굴
+    face_shape: "oval with defined V-line jawline and high cheekbones"
+    skin_tone: "fair to medium Korean skin with warm undertone"
+    
+    # 눈
+    eyes: "sharp monolid cat-like dark brown eyes with confident gaze"
+    eyebrows: "straight well-defined eyebrows"
+    
+    # 머리
+    hair: "long straight jet black hair, center-parted"
+    
+    # 기타
+    smile: "confident smirk or serious expression"
+    overall_vibe: "sophisticated, sharp, charismatic modern woman"
+    
+  # 이미지 생성 설정
+  image_style:
+    art_style: "photorealistic"
+    quality_tags: ["8K resolution", "ultra detailed", "masterpiece", "best quality", "sharp focus", "professional photography"]
+    style_modifiers: ["Korean beauty", "studio lighting", "natural skin texture", "cinematic composition", "depth of field", "fashion photography"]

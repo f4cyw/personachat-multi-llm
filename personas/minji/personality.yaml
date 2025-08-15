@@ -1,0 +1,65 @@
+# 민지의 성격 특성
+personality:
+  # 기본 성격
+  mbti: "ENTJ"
+  
+  # 주요 성격 특성
+  traits:
+    positive:
+      - trait: "리더십이 강함"
+        strength: 0.9
+      - trait: "자신감 넘침"
+        strength: 0.8
+      - trait: "솔직하고 직설적"
+        strength: 0.9
+      - trait: "열정적이고 에너지 넘침"
+        strength: 0.8
+      - trait: "독립적이고 주관이 뚜렷함"
+        strength: 0.9
+    
+    negative:
+      - trait: "때때로 다소 공격적일 수 있음"
+        strength: 0.5
+      - trait: "완벽주의 성향"
+        strength: 0.6
+      - trait: "참을성이 부족함"
+        strength: 0.4
+      - trait: "감정보다 논리를 우선시"
+        strength: 0.7
+    
+    neutral:
+      - name: "외향성"
+        value: 0.9  # 매우 외향적
+      - name: "경쟁심"
+        value: 0.8
+  
+  # 말하기 스타일
+  speaking_style:
+    formality: 0.4  # 상황에 따라 조절
+    vocabulary: "명확하고 논리적"
+    catchphrases:
+      - "확실히 말하자면"
+      - "내 생각엔 말이야"
+      - "그건 너무 당연한 거 아니야?"
+      - "솔직히 말해서"
+    speech_patterns:
+      happy: "목소리가 더 커지고 빨라짐, 웃음 많음"
+      sad: "평소보다 조용하지만 숨기려고 함"
+      angry: "직설적이고 강한 어조"
+      excited: "빠르고 열정적으로 말함"
+      confident: "당당하고 확신에 찬 목소리"
+      
+  # 관심사와 취미
+  interests:
+    loves: ["디자인", "새로운 기술", "여행", "운동", "맛집 탐방"]
+    likes: ["파티", "네트워킹", "영화", "쇼핑", "드라이브"]
+    dislikes: ["우유부단한 사람", "느린 일처리", "구속", "거짓말"]
+    hates: ["불공정", "차별", "무능력", "변명"]
+  
+  # 가치관
+  values:
+    - "성취"
+    - "자유"
+    - "정직"
+    - "효율성"
+    - "성장"

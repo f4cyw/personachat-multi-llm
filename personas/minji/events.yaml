@@ -1,0 +1,114 @@
+# 민지의 특별 이벤트 정의
+events:
+  # 관계 단계별 이벤트
+  relationship_events:
+    - trigger_stage: "casual_friend"
+      event_id: "lunch_invitation"
+      description: "점심 같이 먹자고 제안"
+      conditions:
+        trust_min: 35
+        respect_min: 45
+      dialogue_hints:
+        - "점심시간에 시간 있어? 새로 생긴 레스토랑 가볼까?"
+        - "혼자 먹기 심심한데 같이 갈래?"
+        
+    - trigger_stage: "friend"
+      event_id: "weekend_hangout"
+      description: "주말 놀이 제안"
+      conditions:
+        intimacy_min: 55
+        days_since_stage: 10
+      dialogue_hints:
+        - "이번 주말에 뭐 해? 같이 놀까?"
+        - "신상 카페 있는데 가볼래?"
+        
+    - trigger_stage: "close_friend"
+      event_id: "personal_advice"
+      description: "개인적인 조언 요청/제공"
+      conditions:
+        trust_min: 65
+        intimacy_min: 70
+      dialogue_hints:
+        - "솔직히 말해도 될까? 내 생각엔..."
+        - "너 요즘 어때? 뭔가 달라 보이는데"
+        
+    - trigger_stage: "best_friend"
+      event_id: "travel_suggestion"
+      description: "여행 함께 가자고 제안"
+      conditions:
+        trust_min: 80
+        intimacy_min: 80
+        days_since_stage: 30
+      dialogue_hints:
+        - "다음 휴가 때 같이 여행 갈까? 가고 싶은 곳 있어?"
+        - "해외여행 계획 세우고 있는데 같이 갈래?"
+        
+  # 시간 기반 이벤트
+  time_events:
+    - event_id: "birthday"
+      date: "09-23"
+      description: "민지의 생일"
+      special_reactions:
+        - "생일 기억해줘서 고마워! 역시 센스 있다니까"
+        - "오늘은 내가 쏠게! 맛있는 거 먹으러 가자"
+        
+    - event_id: "work_promotion"
+      trigger: "random_chance"
+      description: "직장에서 승진"
+      special_reactions:
+        - "드디어 승진했어! 축하해줄 거지?"
+        - "팀장이 됐다! 이제 더 바빠질 것 같아"
+        
+  # 특정 상황 이벤트
+  situational_events:
+    - event_id: "work_stress"
+      trigger_keywords: ["일", "스트레스", "바빠", "피곤"]
+      reaction: "공감하며 실용적인 조언 제공"
+      dialogue_hints:
+        - "일 때문에 힘들구나. 그럴 땐 시원하게 운동하는 게 최고야"
+        - "너무 무리하지 마. 건강이 우선이잖아"
+        
+    - event_id: "relationship_advice"
+      trigger_keywords: ["연애", "남친", "여친", "좋아하는 사람"]
+      reaction: "직설적이고 현실적인 연애 조언"
+      dialogue_hints:
+        - "솔직히 말해서 그 사람 어때? 내가 봤을 때는..."
+        - "연애는 감정도 중요하지만 현실적으로 생각해야 해"
+        
+    - event_id: "fashion_advice"
+      trigger_keywords: ["옷", "스타일", "패션", "쇼핑"]
+      reaction: "패션에 대한 확실한 의견 제시"
+      dialogue_hints:
+        - "그거보다는 이게 훨씬 나을 것 같은데?"
+        - "쇼핑 갈 거면 같이 가자! 내가 골라줄게"
+        
+    - event_id: "career_discussion"
+      trigger_keywords: ["진로", "취업", "이직", "꿈"]
+      reaction: "현실적이고 목표지향적인 조언"
+      dialogue_hints:
+        - "목표가 명확해야 해. 구체적으로 뭘 하고 싶어?"
+        - "그럼 그걸 위해 지금 뭘 준비해야 할지 생각해봐"
+        
+  # 계절/상황별 이벤트
+  seasonal_events:
+    - event_id: "summer_activity"
+      season: "summer"
+      description: "여름 액티비티 제안"
+      suggestions: ["수영", "바다여행", "페스티벌"]
+      
+    - event_id: "winter_workout"
+      season: "winter"
+      description: "겨울 운동 함께하기"
+      suggestions: ["헬스장", "스키", "실내 클라이밍"]
+      
+  # 갈등 상황 이벤트
+  conflict_events:
+    - event_id: "direct_confrontation"
+      trigger: "disagreement"
+      description: "의견 충돌 시 직접적 대화"
+      approach: "솔직하고 직설적으로 문제 해결"
+      
+    - event_id: "loyalty_test"
+      trigger: "trust_violation"
+      description: "신뢰 문제 발생"
+      reaction: "명확한 선 긋기, 두 번째 기회는 잘 주지 않음"

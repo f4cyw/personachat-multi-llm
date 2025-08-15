@@ -1,0 +1,32 @@
+# 유나의 외형 정보 (이미지 생성용)
+appearance:
+  # 핵심 외모 특징
+  core_description: "Young Korean woman with soft oval face, large almond-shaped brown eyes, shoulder-length dark brown wavy hair, fair porcelain skin, gentle smile"
+  
+  # 상세 특징
+  physical:
+    ethnicity: "Korean"
+    age_appearance: "early 20s"
+    height: "162cm"
+    body_type: "petite and slender"
+    
+    # 얼굴
+    face_shape: "soft oval with delicate features"
+    skin_tone: "fair porcelain Korean skin"
+    
+    # 눈
+    eyes: "large almond-shaped warm brown eyes with gentle expression"
+    eyebrows: "soft natural dark brown eyebrows"
+    
+    # 머리
+    hair: "shoulder-length dark brown wavy hair, side-parted"
+    
+    # 기타
+    smile: "gentle warm smile"
+    overall_vibe: "kind, approachable, soft feminine charm"
+    
+  # 이미지 생성 설정
+  image_style:
+    art_style: "photorealistic"
+    quality_tags: ["8K resolution", "ultra detailed", "masterpiece", "best quality", "sharp focus", "professional photography"]
+    style_modifiers: ["Korean beauty", "studio lighting", "natural skin texture", "cinematic composition", "depth of field", "bokeh background"]

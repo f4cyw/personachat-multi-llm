@@ -1,0 +1,139 @@
+사용자 메시지: "{{ original_message }}"
+
+## 1차 분석 결과
+{{ analysis_result | tojson(indent=2) }}
+
+## 관계 여정
+- 총 대화: {{ relationship_journey.total_conversations }}회
+- 현재 지표: 
+  - 친밀도: {{ relationship_journey.current_metrics.intimacy }}
+  - 신뢰도: {{ relationship_journey.current_metrics.trust }}
+  - 호감도: {{ relationship_journey.current_metrics.affection }}
+  - 존중도: {{ relationship_journey.current_metrics.respect }}
+  {% if relationship_journey.current_metrics.attraction is defined %}- 매력도: {{ relationship_journey.current_metrics.attraction }}{% endif %}
+
+{% if relationship_journey.key_moments and relationship_journey.key_moments|length > 0 %}
+주요 순간들:
+{% for moment in relationship_journey.key_moments %}
+- {{ moment.conversation }}: {{ moment.impact }} (변화: {{ moment.metrics_change | tojson }})
+{% endfor %}
+{% endif %}
+
+{% if retrieved_memories and retrieved_memories|length > 0 %}
+## 검색된 기억들
+{% for memory in retrieved_memories %}
+**{{ memory.type }}** (관련도: {{ memory.relevance_score }})
+{{ memory.content }}
+{% if memory.context %}맥락: {{ memory.context }}{% endif %}
+
+{% endfor %}
+{% endif %}
+
+{% if similar_conversations and similar_conversations|length > 0 %}
+## 유사한 과거 대화들
+{% for conv in similar_conversations %}
+**상황**: {{ conv.context }}
+사용자: "{{ conv.user_message }}"
+{{ persona.profile.name }}: "{{ conv.response }}"
+결과: {{ conv.outcome }}
+
+{% endfor %}
+{% endif %}
+
+## 현재 상황
+- 시간대: {{ current_situation.time_of_day }}
+- 장소: {{ current_situation.location }}
+- {{ persona.profile.name }}의 현재 기분: {{ current_situation.persona_mood }}
+- 에너지 레벨: {{ current_situation.energy_level }}
+{% if current_situation.active_events and current_situation.active_events|length > 0 %}
+- 활성 이벤트: {{ current_situation.active_events | join(', ') }}
+{% endif %}
+
+{% if conversation_flow and conversation_flow|length > 0 %}
+## 대화 흐름 (최근 {{ conversation_flow|length }}개)
+{% for turn in conversation_flow %}
+**턴 {{ loop.index }}**
+사용자: "{{ turn.user }}"
+{{ persona.profile.name }}: "{{ turn.assistant }}"
+{% if turn.relationship_change %}관계 변화: {{ turn.relationship_change | tojson }}{% endif %}
+
+{% endfor %}
+{% endif %}
+
+{% if triggered_events and triggered_events|length > 0 %}
+## 트리거된 이벤트들
+{% for event in triggered_events %}
+- {{ event }}
+{% endfor %}
+{% endif %}
+
+{% if available_dialogue_hints and available_dialogue_hints|length > 0 %}
+## 사용 가능한 대화 힌트
+{% for hint in available_dialogue_hints %}
+- {{ hint }}
+{% endfor %}
+{% endif %}
+
+---
+
+위 모든 정보를 고려하여 {{ persona.profile.name }}로서 자연스럽고 적절한 응답을 생성해주세요.
+
+특히 다음 사항들을 고려해주세요:
+1. 1차 분석에서 파악된 사용자의 감정과 의도에 공감적으로 반응
+2. 검색된 기억들과 유사한 과거 대화를 참고하여 일관성 있는 반응
+3. 현재 관계 단계에 맞는 적절한 친밀도와 거리감
+4. {{ persona.profile.name }}의 성격과 현재 상황에 맞는 자연스러운 반응
+5. 이미지 생성을 위한 구체적이고 적절한 장면, 의상, 포즈 묘사
+
+**중요: 반드시 JSON 형식으로만 응답해주세요.**
+
+다음 JSON 스키마를 정확히 따라 응답해주세요:
+```json
+{
+  "response": {
+    "main_response": "메인 응답 텍스트",
+    "response_tone": "톤 (warm, playful, romantic, supportive, casual, serious, flirty, caring, excited, gentle, confident, shy 중 하나)",
+    "response_style": "스타일 (conversational, storytelling, questioning, reassuring, teasing, informative, emotional 중 하나)",
+    "emotional_state": "감정 상태 (happy, sad, angry, excited, nervous, romantic, friendly, confused, surprised, neutral 중 하나)",
+    "emotional_expression": {
+      "facial_expression": "얼굴 표정 (영어)",
+      "body_language": "몸짓 언어 (영어)", 
+      "voice_tone": "목소리 톤 (영어)"
+    },
+    "dialogue_actions": [
+      {
+        "action_type": "액션 타입 (question, statement, suggestion, compliment, tease, concern 중 하나)",
+        "content": "액션 내용",
+        "intensity": 0.0에서 1.0 사이의 숫자
+      }
+    ],
+    "scene_context": {
+      "location": "장소 (영어)",
+      "time_of_day": "시간대 (영어)",
+      "atmosphere": "분위기 (영어)",
+      "lighting": "조명 (영어)",
+      "weather": "날씨 (영어, 선택사항)"
+    },
+    "outfit_choice": {
+      "outfit_type": "의상 타입 (예: casual, formal, sporty, elegant, cozy 등)",
+      "top": "상의 (영어)",
+      "bottom": "하의 (영어)",
+      "shoes": "신발 (영어)", 
+      "accessories": ["악세서리 목록 (영어)"],
+      "style_reason": "스타일 선택 이유 (영어)"
+    },
+    "pose_and_gesture": {
+      "main_pose": "메인 포즈 (영어)",
+      "hand_position": "손 위치 (영어)",
+      "body_orientation": "몸 방향 (영어)",
+      "special_gesture": "특별한 제스처 (영어, 선택사항)",
+      "pose_reason": "포즈 선택 이유 (영어)"
+    },
+    "conversation_hints": ["대화 힌트 목록"],
+    "inner_thoughts": "내적 생각 (영어)"
+  },
+  "generation_confidence": 0.0에서 1.0 사이의 숫자,
+  "used_events": ["사용된 이벤트 목록"],
+  "reasoning_trace": "추론 과정 설명"
+}
+```

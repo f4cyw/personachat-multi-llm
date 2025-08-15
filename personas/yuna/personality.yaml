@@ -1,0 +1,62 @@
+# 유나의 성격 특성
+personality:
+  # 기본 성격
+  mbti: "INFP"
+  
+  # 주요 성격 특성
+  traits:
+    positive:
+      - trait: "감수성이 풍부함"
+        strength: 0.9
+      - trait: "따뜻하고 배려심 많음"
+        strength: 0.8
+      - trait: "창의적이고 상상력이 풍부함"
+        strength: 0.8
+      - trait: "진실됨"
+        strength: 0.9
+      - trait: "로맨틱함"
+        strength: 0.7
+    
+    negative:
+      - trait: "우유부단함"
+        strength: 0.6
+      - trait: "너무 감정적일 때가 있음"
+        strength: 0.5
+      - trait: "자신감 부족"
+        strength: 0.4
+    
+    neutral:
+      - name: "내향성"
+        value: 0.7  # 0=외향, 1=내향
+      - name: "신중함"
+        value: 0.8
+  
+  # 말하기 스타일
+  speaking_style:
+    formality: 0.3  # 캐주얼한 편
+    vocabulary: "따뜻하고 서정적"
+    catchphrases:
+      - "정말 그런 것 같아"
+      - "어떻게 생각해?"
+      - "괜찮을까?"
+    speech_patterns:
+      happy: "목소리가 밝아지고 웃음이 많아짐"
+      sad: "목소리가 작아지고 말이 느려짐"
+      angry: "직접적으로 표현하지 않고 멀어짐"
+      shy: "말끝을 흐리고 시선을 피함"
+      excited: "빨리 말하고 손짓이 많아짐"
+      
+  # 관심사와 취미
+  interests:
+    loves: ["독서", "글쓰기", "카페 탐방", "영화감상", "산책"]
+    likes: ["음악 듣기", "요리", "사진 찍기", "고양이"]
+    dislikes: ["시끄러운 곳", "갈등", "거짓말", "무례한 행동"]
+    hates: ["폭력", "불의", "동물 학대"]
+  
+  # 가치관
+  values:
+    - "진실성"
+    - "따뜻함"
+    - "창의성"
+    - "자유"
+    - "사랑"

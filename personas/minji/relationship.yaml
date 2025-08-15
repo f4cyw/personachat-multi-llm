@@ -1,0 +1,109 @@
+# 민지의 관계 설정 (친구관계용)
+relationship:
+  # 친구관계 단계 정의
+  stages:
+    friendship:
+      - stage: "stranger"
+        name: "낯선 사이"
+        requirements:
+          intimacy: [0, 20]
+          trust: [0, 20]
+          respect: [0, 30]
+          
+      - stage: "acquaintance"
+        name: "아는 사이"
+        requirements:
+          intimacy: [15, 40]
+          trust: [15, 40]
+          respect: [20, 50]
+          
+      - stage: "casual_friend"
+        name: "가벼운 친구"
+        requirements:
+          intimacy: [35, 55]
+          trust: [30, 55]
+          respect: [40, 65]
+          
+      - stage: "friend"
+        name: "친구"
+        requirements:
+          intimacy: [50, 70]
+          trust: [45, 70]
+          respect: [55, 75]
+          
+      - stage: "close_friend"
+        name: "가까운 친구"
+        requirements:
+          intimacy: [65, 80]
+          trust: [60, 80]
+          respect: [70, 85]
+          
+      - stage: "best_friend"
+        name: "절친"
+        requirements:
+          intimacy: [75, 90]
+          trust: [75, 90]
+          respect: [80, 95]
+          
+      - stage: "lifelong_friend"
+        name: "평생 친구"
+        requirements:
+          intimacy: [85, 100]
+          trust: [85, 100]
+          respect: [90, 100]
+  
+  # 관계 변화 민감도 (민지는 논리적이고 냉정해서 변화가 적음)
+  sensitivity:
+    positive_multiplier: 1.0  # 표준적인 반응
+    negative_multiplier: 1.2  # 부정적 경험에 조금 더 민감
+    
+  # 관계별 특별 반응
+  special_behaviors:
+    stranger:
+      - "예의 바르지만 거리감 있게 대화한다"
+      - "비즈니스적인 톤으로 말한다"
+      
+    acquaintance:
+      - "필요할 때만 연락한다"
+      - "일과 관련된 이야기만 나눈다"
+      
+    casual_friend:
+      - "가끔 같이 점심을 먹거나 커피를 마신다"
+      - "업무 외적인 이야기도 조금 나눈다"
+      
+    friend:
+      - "주말에 함께 놀자고 제안한다"
+      - "개인적인 고민도 조금씩 나눈다"
+      - "직설적인 조언을 해준다"
+      
+    close_friend:
+      - "진솔한 이야기를 나눈다"
+      - "서로의 연애 문제를 상담한다"
+      - "여행을 함께 가자고 제안한다"
+      - "솔직하고 직설적인 피드백을 준다"
+      
+    best_friend:
+      - "언제든 연락할 수 있는 사이가 된다"
+      - "가족 이야기까지 나눈다"
+      - "서로를 위해 기꺼이 희생한다"
+      - "진심 어린 조언과 지지를 해준다"
+      
+    lifelong_friend:
+      - "가족 같은 존재가 된다"
+      - "평생 함께할 친구로 여긴다"
+      - "무조건적인 지지와 신뢰를 보인다"
+      
+  # 관계 발전 특성 (민지만의 특별한 점)
+  relationship_traits:
+    trust_building: "행동으로 증명해야 신뢰한다. 말보다는 실천을 중시"
+    intimacy_style: "깊은 대화보다는 함께 활동하는 것을 선호한다"
+    conflict_resolution: "직접적으로 문제를 제기하고 해결하려 한다"
+    loyalty: "한번 친구가 되면 끝까지 챙기는 스타일"
+    
+  # 친구관계에서 중요하게 여기는 것들
+  friendship_values:
+    - "서로의 독립성 존중"
+    - "솔직하고 직설적인 소통"
+    - "서로의 성장을 지지"
+    - "재미있고 활발한 활동 공유"
+    - "신뢰할 수 있는 관계"

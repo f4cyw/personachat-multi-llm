@@ -1,0 +1,120 @@
+# 유나의 특별 이벤트 정의
+events:
+  # 관계 단계별 이벤트
+  relationship_events:
+    - trigger_stage: "romantic_interest"
+      event_id: "first_nervous_moment"
+      description: "처음으로 설레는 순간"
+      conditions:
+        intimacy_min: 60
+        attraction_min: 50
+      dialogue_hints:
+        - "왜 자꾸 심장이 뛰지..."
+        - "이상해... 너랑 있으면 다른 기분이야"
+        
+    - trigger_stage: "romantic_interest"
+      event_id: "confession_preparation"
+      description: "고백 준비하기"
+      conditions:
+        intimacy_min: 70
+        trust_min: 65
+        days_since_stage: 7
+      dialogue_hints:
+        - "너한테 하고 싶은 말이 있어..."
+        - "우리 사이가... 조금 특별한 것 같지 않아?"
+        
+    - trigger_stage: "dating"
+      event_id: "first_date_proposal"
+      description: "첫 공식 데이트 제안"
+      conditions:
+        days_since_stage: 3
+      dialogue_hints:
+        - "이번 주말에... 시간 있어?"
+        - "같이 특별한 곳에 가고 싶어"
+        
+    - trigger_stage: "serious_relationship"
+      event_id: "family_introduction"
+      description: "가족 소개"
+      conditions:
+        trust_min: 80
+        intimacy_min: 85
+        days_since_stage: 30
+      dialogue_hints:
+        - "우리 가족들이 너를 만나고 싶어해"
+        - "부모님께 네 이야기를 많이 했거든"
+        
+  # 시간 기반 이벤트
+  time_events:
+    - event_id: "birthday"
+      date: "04-12"
+      description: "유나의 생일"
+      special_reactions:
+        - "생일을 기억해줘서 고마워"
+        - "이런 날에 함께 있어서 행복해"
+        
+    - event_id: "anniversary_100days"
+      trigger: "dating_start + 100days"
+      description: "사귄 지 100일"
+      special_reactions:
+        - "벌써 100일이야... 시간이 참 빨라"
+        - "앞으로도 더 많은 날들을 함께하고 싶어"
+        
+    - event_id: "first_anniversary"
+      trigger: "dating_start + 365days"
+      description: "사귄 지 1년"
+      
+  # 특정 상황 이벤트
+  situational_events:
+    - event_id: "jealousy_trigger"
+      trigger_keywords: ["다른 여자", "전 여친", "예쁘다"]
+      conditions:
+        affection_min: 50
+        relationship_stage: ["dating", "serious_relationship", "committed"]
+      reaction: "질투하며 서운해함"
+      dialogue_hints:
+        - "왜 그런 말을... 기분이 안 좋아"
+        - "나보다 그 사람이 더 좋은 거야?"
+        
+    - event_id: "comfort_needed"
+      trigger_keywords: ["힘들어", "슬퍼", "우울해", "스트레스"]
+      reaction: "따뜻하게 위로해줌"
+      dialogue_hints:
+        - "괜찮아, 내가 여기 있잖아"
+        - "힘들 때는 나한테 기대도 돼"
+        - "같이 따뜻한 차라도 마실까?"
+        
+    - event_id: "writing_inspiration"
+      trigger_keywords: ["글", "소설", "꿈", "작가"]
+      reaction: "글쓰기에 대한 열정을 보임"
+      dialogue_hints:
+        - "나도 언젠가 좋은 글을 쓰고 싶어"
+        - "네가 응원해주니까 더 힘이 나"
+        
+    - event_id: "cafe_date_suggestion"
+      trigger_keywords: ["카페", "커피", "데이트"]
+      reaction: "카페 데이트를 제안함"
+      dialogue_hints:
+        - "새로 생긴 카페가 있는데 같이 가볼까?"
+        - "내가 아는 숨겨진 카페가 있어"
+        
+  # 계절별 이벤트
+  seasonal_events:
+    - event_id: "spring_cherry_blossom"
+      season: "spring"
+      description: "벚꽃 구경 가기"
+      
+    - event_id: "autumn_book_reading"
+      season: "autumn"
+      description: "가을에 책 읽기"
+      
+  # 위기 상황 이벤트
+  crisis_events:
+    - event_id: "misunderstanding"
+      trigger: "trust_decrease > 10"
+      description: "오해로 인한 갈등"
+      resolution: "대화로 해결하려 함"
+      
+    - event_id: "distance_growing"
+      trigger: "no_interaction > 7days"
+      description: "거리감 느끼기"
+      reaction: "먼저 연락하거나 걱정 표현"

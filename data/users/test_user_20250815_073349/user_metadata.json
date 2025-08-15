@@ -1,0 +1,10 @@
+{
+  "user_id": "test_user_20250815_073349",
+  "created_at": "2025-08-15T07:33:49.604573",
+  "last_updated": "2025-08-15T07:33:49.604578",
+  "preferences": {},
+  "settings": {},
+  "name": "E2E 테스트 사용자",
+  "test_type": "comprehensive",
+  "created_for": "end_to_end_testing"
+}
