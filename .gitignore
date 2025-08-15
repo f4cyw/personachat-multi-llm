@@ -203,3 +203,6 @@ tramp
 *.safetensors
 models/
 checkpoints/
+
+# Query logs (저장된 LLM 쿼리들 - 개인정보 보호)
+queries/

@@ -13,9 +13,11 @@ from datetime import datetime
 
 from app.services.database_service import DatabaseService
 from app.services.persona_service import persona_service
+from app.services.query_storage_service import query_storage_service
 from app.llm.llm_client import llm_service
 from app.database.models import PostgreSQLDatabaseManager
 from app.schemas.llm_schemas import LLMConfig, LLMProvider, UserAnalysis, PersonaResponse
+from app.config import config
 
 router = APIRouter(tags=["chat"])
 
@@ -25,7 +27,7 @@ class ChatRequest(BaseModel):
     session_id: str
     user_message: str
     persona_id: str
-    llm_provider: str = "openai"
+    llm_provider: str = Field(default_factory=lambda: config.llm_provider)  # .env에서 설정된 기본 프로바이더 사용
     temperature: float = Field(default=0.7, ge=0.0, le=1.0)
 
 class ChatResponse(BaseModel):
@@ -158,10 +160,10 @@ async def send_message(request: ChatRequest, background_tasks: BackgroundTasks):
         # 2. 대화 ID 생성
         conversation_id = str(uuid.uuid4())
         
-        # 3. 1차 분석 LLM 호출
+        # 3. 1차 분석 LLM 호출 (.env에서 설정된 프로바이더 사용)
         analysis_result = await call_analysis_llm(
             persona, request.user_message, request.user_id, 
-            request.session_id, conversation_id
+            request.session_id, conversation_id, request.llm_provider
         )
         
         if not analysis_result["success"]:
@@ -291,10 +293,31 @@ async def get_persona_details(persona_id: str):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"페르소나 조회 실패: {str(e)}")
 
+@router.get("/queries/daily-stats")
+async def get_daily_query_stats(date: Optional[str] = None):
+    """일일 쿼리 통계 조회"""
+    try:
+        stats = query_storage_service.get_daily_statistics(date)
+        return stats
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"쿼리 통계 조회 실패: {str(e)}")
+
+@router.get("/queries/conversation/{conversation_id}")
+async def get_conversation_queries(conversation_id: str):
+    """특정 대화의 모든 쿼리 조회"""
+    try:
+        queries = query_storage_service.get_conversation_queries(conversation_id)
+        return {"conversation_id": conversation_id, "queries": queries}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"대화 쿼리 조회 실패: {str(e)}")
+
 # 헬퍼 함수들
 
-async def call_analysis_llm(persona, user_message, user_id, session_id, conversation_id, provider="openai", temperature=0.7):
+async def call_analysis_llm(persona, user_message, user_id, session_id, conversation_id, provider=None, temperature=0.7):
     """1차 분석 LLM 호출"""
+    # provider가 지정되지 않으면 .env 설정 사용
+    if provider is None:
+        provider = config.llm_provider
     try:
         analysis_messages = [
             {
@@ -354,6 +377,20 @@ async def call_analysis_llm(persona, user_message, user_id, session_id, conversa
                 else:
                     # 문자열인 경우 JSON 파싱 시도
                     analysis_data = json.loads(str(response.data) if response.data else '{}')
+                
+                # ⭐ 1차 분석 쿼리 저장
+                query_storage_service.save_analysis_query(
+                    user_id=user_id,
+                    session_id=session_id, 
+                    conversation_id=conversation_id,
+                    persona_id=persona.profile.name,
+                    messages=analysis_messages,
+                    response=analysis_data,
+                    provider=provider,
+                    tokens_used=response.tokens_used or 0,
+                    cost=response.cost_usd or 0.0
+                )
+                
                 return {
                     "success": True,
                     "data": analysis_data,
@@ -377,8 +414,11 @@ async def call_analysis_llm(persona, user_message, user_id, session_id, conversa
             "error": str(e)
         }
 
-async def call_generation_llm(persona, user_message, analysis_data, user_id, session_id, conversation_id, provider="openai", temperature=0.7):
+async def call_generation_llm(persona, user_message, analysis_data, user_id, session_id, conversation_id, provider=None, temperature=0.7):
     """2차 생성 LLM 호출"""
+    # provider가 지정되지 않으면 .env 설정 사용
+    if provider is None:
+        provider = config.llm_provider
     try:
         # 페르소나 외형 정보 추출 (단순화된 구조)
         appearance = persona.appearance
@@ -592,6 +632,19 @@ async def call_generation_llm(persona, user_message, analysis_data, user_id, ses
                 print(f"👕 의상정보: {outfit_data}")
                 print(f"🤸 포즈정보: {pose_data}")
                 print(f"😄 표정정보: {expression_data}")
+                
+                # ⭐ 2차 생성 쿼리 저장
+                query_storage_service.save_generation_query(
+                    user_id=user_id,
+                    session_id=session_id,
+                    conversation_id=conversation_id,
+                    persona_id=persona.profile.name,
+                    messages=generation_messages,
+                    response=generation_data,
+                    provider=provider,
+                    tokens_used=response.tokens_used or 0,
+                    cost=response.cost_usd or 0.0
+                )
                 
                 return {
                     "success": True,

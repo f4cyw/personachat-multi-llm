@@ -34,6 +34,10 @@ class Config:
         self.grok_model = os.getenv('GROK_MODEL', 'grok-beta')
         self.deepseek_model = os.getenv('DEEPSEEK_MODEL', 'deepseek-chat')
         self.openrouter_model = os.getenv('OPENROUTER_MODEL', 'openai/gpt-4o-mini')
+        
+        # 쿼리 저장 설정
+        self.save_queries = os.getenv('SAVE_QUERIES', 'true').lower() == 'true'
+        self.query_storage_path = os.getenv('QUERY_STORAGE_PATH', 'queries/')
     
     def get_llm_configs(self) -> Dict[str, LLMConfig]:
         """LLM 설정 반환"""
