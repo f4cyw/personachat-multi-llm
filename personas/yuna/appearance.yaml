@@ -28,5 +28,18 @@ appearance:
   # 이미지 생성 설정
   image_style:
     art_style: "photorealistic"
-    quality_tags: ["8K resolution", "ultra detailed", "masterpiece", "best quality", "sharp focus", "professional photography"]
-    style_modifiers: ["Korean beauty", "studio lighting", "natural skin texture", "cinematic composition", "depth of field", "bokeh background"]
+    quality_tags: [
+      "8K resolution", "ultra detailed", "masterpiece", "best quality", "award winning photography",
+      "sharp focus", "crystal clear", "high definition", "ultra realistic", "lifelike",
+      "professional photography", "DSLR quality", "high resolution", "detailed textures",
+      "shot with Canon EOS R5", "85mm portrait lens", "f/2.8 aperture", "perfect exposure"
+    ]
+    style_modifiers: [
+      "Korean beauty", "studio lighting", "natural skin texture", "cinematic composition", 
+      "depth of field", "bokeh background", "portrait photography", "lifestyle photography",
+      "professional lighting setup", "three-point lighting", "soft diffused lighting",
+      "natural window light", "golden hour lighting", "rule of thirds", "dynamic composition",
+      "background separation", "natural color grading", "warm tone balance", "soft shadows",
+      "detailed facial features", "expressive eyes", "natural makeup", "soft lighting on face",
+      "realistic hair texture", "fabric details", "ambient atmosphere"
+    ]

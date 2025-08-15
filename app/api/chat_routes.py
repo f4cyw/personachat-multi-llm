@@ -4,16 +4,19 @@ PersonaChat API 라우터
 """
 
 from fastapi import APIRouter, HTTPException, BackgroundTasks
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
 from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any, List
 import uuid
 import json
+import os
 from datetime import datetime
+from pathlib import Path
 
 from app.services.database_service import DatabaseService
 from app.services.persona_service import persona_service
 from app.services.query_storage_service import query_storage_service
+from app.services.image_generation_service import get_image_service
 from app.llm.llm_client import llm_service
 from app.llm.analysis_service import analysis_service
 from app.llm.generation_service import generation_service
@@ -31,6 +34,7 @@ class ChatRequest(BaseModel):
     persona_id: str
     llm_provider: str = Field(default_factory=lambda: config.llm_provider)  # .env에서 설정된 기본 프로바이더 사용
     temperature: float = Field(default=0.7, ge=0.0, le=1.0)
+    image_generation_enabled: bool = Field(default=False)  # 이미지 생성 활성화 여부
 
 class ChatResponse(BaseModel):
     success: bool
@@ -220,16 +224,58 @@ async def send_message(request: ChatRequest, background_tasks: BackgroundTasks):
                 error=f"2차 생성 실패: {generation_result['error']}"
             )
         
-        # 5. 데이터베이스 저장 (백그라운드 태스크)
+        # 5. 이미지 생성 처리 (이미지 생성이 활성화된 경우)
+        image_data = {}
+        if request.image_generation_enabled and generation_result["data"].get("image_prompt"):
+            try:
+                print(f"🖼️ 이미지 생성 시작: image_prompt='{generation_result['data']['image_prompt'][:100]}...'")
+                
+                image_service = await get_image_service()
+                
+                # 이미지 생성을 위한 대화 데이터 구성
+                conversation_data = {
+                    "image_prompt": generation_result["data"]["image_prompt"],
+                    "ai_response": generation_result["data"]["main_response"],
+                    "conversation_id": conversation_id
+                }
+                
+                # 이미지 생성 호출
+                image_result = await image_service.generate_image_for_conversation(
+                    conversation_data=conversation_data,
+                    user_id=request.user_id,
+                    session_id=request.session_id,
+                    provider="auto"  # 기본 프로바이더 사용 (gemini)
+                )
+                
+                if image_result["success"]:
+                    image_data = {
+                        "image_file_path": image_result.get("file_path"),
+                        "image_file_name": image_result.get("file_name"),
+                        "image_url": image_result.get("image_url"),
+                        "image_provider": image_result.get("provider"),
+                        "image_model": image_result.get("model"),
+                        "image_generation_cost": image_result.get("cost_usd", 0)
+                    }
+                    print(f"✅ 이미지 생성 완료: provider={image_result.get('provider')}, cost=${image_result.get('cost_usd', 0):.4f}")
+                else:
+                    print(f"❌ 이미지 생성 실패: {image_result.get('error')}")
+                    
+            except Exception as img_error:
+                print(f"❌ 이미지 생성 처리 실패: {img_error}")
+                import traceback
+                traceback.print_exc()
+        
+        # 6. 데이터베이스 저장 (백그라운드 태스크) - 이미지 정보 포함
         background_tasks.add_task(
             save_conversation_to_db,
             request.user_id, request.session_id, conversation_id,
             request.persona_id, request.user_message,
             analysis_result["data"], generation_result["data"],
-            generation_result["data"]["image_prompt"]  # 이미지 프롬프트 추가
+            generation_result["data"]["image_prompt"],  # 이미지 프롬프트 추가
+            image_data  # 이미지 생성 결과 추가
         )
         
-        # 6. 응답 데이터 구성
+        # 7. 응답 데이터 구성 (이미지 정보 포함)
         response_data = {
             "conversation_id": conversation_id,
             "ai_response": generation_result["data"]["main_response"],
@@ -239,8 +285,16 @@ async def send_message(request: ChatRequest, background_tasks: BackgroundTasks):
             "analysis_confidence": analysis_result["data"].get("confidence", 0.85),
             "generation_confidence": 0.90,
             "total_tokens": analysis_result["tokens"] + generation_result["tokens"],
-            "total_cost": analysis_result["cost"] + generation_result["cost"]
+            "total_cost": analysis_result["cost"] + generation_result["cost"] + image_data.get("image_generation_cost", 0)
         }
+        
+        # 이미지 정보를 응답에 추가
+        if image_data:
+            response_data.update({
+                "image_file_path": image_data.get("image_file_path"),
+                "image_url": image_data.get("image_url"),
+                "image_provider": image_data.get("image_provider")
+            })
         
         return ChatResponse(success=True, data=response_data)
         
@@ -346,6 +400,53 @@ async def get_conversation_queries(conversation_id: str):
         return {"conversation_id": conversation_id, "queries": queries}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"대화 쿼리 조회 실패: {str(e)}")
+
+@router.get("/generated_images/{user_id}/{filename}")
+async def serve_generated_image(user_id: str, filename: str):
+    """생성된 이미지 파일 서빙"""
+    try:
+        # 이미지 파일 경로 구성
+        image_path = Path("generated_images") / user_id / filename
+        
+        # 보안 검사: 경로 조작 공격 방지
+        if not str(image_path).startswith("generated_images/"):
+            raise HTTPException(status_code=403, detail="접근 권한이 없습니다")
+        
+        # 파일 존재 확인
+        if not image_path.exists() or not image_path.is_file():
+            raise HTTPException(status_code=404, detail="이미지를 찾을 수 없습니다")
+        
+        # 파일 형식 검증
+        allowed_extensions = {'.jpg', '.jpeg', '.png', '.webp'}
+        file_ext = image_path.suffix.lower()
+        if file_ext not in allowed_extensions:
+            raise HTTPException(status_code=415, detail="지원하지 않는 이미지 형식입니다")
+        
+        # MIME 타입 결정
+        media_type_map = {
+            '.jpg': 'image/jpeg',
+            '.jpeg': 'image/jpeg', 
+            '.png': 'image/png',
+            '.webp': 'image/webp'
+        }
+        media_type = media_type_map.get(file_ext, 'image/jpeg')
+        
+        # 파일 반환
+        return FileResponse(
+            path=str(image_path),
+            media_type=media_type,
+            filename=filename,
+            headers={
+                "Cache-Control": "public, max-age=3600",  # 1시간 캐시
+                "X-Content-Type-Options": "nosniff"
+            }
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ 이미지 서빙 실패: {e}")
+        raise HTTPException(status_code=500, detail=f"이미지 서빙 실패: {str(e)}")
 
 # 헬퍼 함수들
 
@@ -922,7 +1023,7 @@ async def call_generation_llm(persona, user_message, analysis_data, user_id, ses
             "error": str(e)
         }
 
-async def save_conversation_to_db(user_id, session_id, conversation_id, persona_id, user_message, analysis_data, generation_data, image_prompt):
+async def save_conversation_to_db(user_id, session_id, conversation_id, persona_id, user_message, analysis_data, generation_data, image_prompt, image_data=None):
     """대화 데이터베이스 저장 (백그라운드 태스크)"""
     try:
         from app.database.models import PostgreSQLDatabaseManager
@@ -947,17 +1048,23 @@ async def save_conversation_to_db(user_id, session_id, conversation_id, persona_
             db_session_id = session_result.fetchone()[0]
             print(f"🔍 DB session_id: {db_session_id}")
             
-            # 1. 대화 기록 저장 (이미지 프롬프트 포함)
+            # 1. 대화 기록 저장 (이미지 정보 포함)
             await session.execute(text("""
                 INSERT INTO conversations (
                     id, session_id, user_message, ai_response, 
                     analysis_primary_emotion, analysis_confidence, generation_confidence,
-                    emotional_state, inner_thoughts, image_prompt, created_at
+                    emotional_state, inner_thoughts, image_prompt, 
+                    image_generation_enabled, image_file_path, image_file_name,
+                    image_url, image_provider, image_model, image_generation_cost,
+                    created_at
                 )
                 VALUES (
                     :id, :session_id, :user_message, :ai_response, 
                     :analysis_primary_emotion, :analysis_confidence, :generation_confidence,
-                    :emotional_state, :inner_thoughts, :image_prompt, NOW()
+                    :emotional_state, :inner_thoughts, :image_prompt,
+                    :image_generation_enabled, :image_file_path, :image_file_name,
+                    :image_url, :image_provider, :image_model, :image_generation_cost,
+                    NOW()
                 )
             """), {
                 "id": conversation_id,
@@ -969,7 +1076,15 @@ async def save_conversation_to_db(user_id, session_id, conversation_id, persona_
                 "generation_confidence": 0.9,
                 "emotional_state": generation_data.get("emotional_state", "neutral"),
                 "inner_thoughts": generation_data.get("inner_thoughts", ""),
-                "image_prompt": image_prompt
+                "image_prompt": image_prompt,
+                # 이미지 생성 관련 필드들
+                "image_generation_enabled": image_data is not None,
+                "image_file_path": image_data.get("image_file_path") if image_data else None,
+                "image_file_name": image_data.get("image_file_name") if image_data else None,
+                "image_url": image_data.get("image_url") if image_data else None,
+                "image_provider": image_data.get("image_provider") if image_data else None,
+                "image_model": image_data.get("image_model") if image_data else None,
+                "image_generation_cost": image_data.get("image_generation_cost", 0.0) if image_data else 0.0
             })
             
             # 2. 관계 상태 업데이트

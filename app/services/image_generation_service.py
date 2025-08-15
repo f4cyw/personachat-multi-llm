@@ -233,6 +233,22 @@ class PersonaChatImageService:
             
             processing_time = int((time.time() - start_time) * 1000)
             
+            # 응답 구조 디버깅
+            print(f"🔍 Gemini 이미지 응답 구조 디버깅:")
+            print(f"  - response_data keys: {list(response_data.keys()) if response_data else 'None'}")
+            if 'candidates' in response_data:
+                print(f"  - candidates 개수: {len(response_data['candidates'])}")
+                if response_data['candidates']:
+                    candidate = response_data['candidates'][0]
+                    print(f"  - candidate keys: {list(candidate.keys())}")
+                    if 'content' in candidate:
+                        print(f"  - content keys: {list(candidate['content'].keys())}")
+                        if 'parts' in candidate['content']:
+                            parts = candidate['content']['parts']
+                            print(f"  - parts 개수: {len(parts)}")
+                            for i, part in enumerate(parts):
+                                print(f"  - part {i} keys: {list(part.keys())}")
+            
             if 'candidates' in response_data and response_data['candidates']:
                 candidate = response_data['candidates'][0]
                 
@@ -379,11 +395,22 @@ class PersonaChatImageService:
         """이미지 생성 비용 추적 기록 저장 (기존 LLM 테이블에 통합)"""
         try:
             from app.database.models import LLMAPICall, get_postgresql_db_manager
+            from uuid import UUID
             
             manager = await get_postgresql_db_manager()
             session = await manager.get_session()
             
             try:
+                # conversation_id 처리 - UUID가 아닌 경우 None으로 설정
+                conversation_id = conversation_data.get("conversation_id")
+                if conversation_id:
+                    try:
+                        # UUID 형식인지 확인
+                        UUID(conversation_id)
+                    except (ValueError, TypeError):
+                        print(f"⚠️ conversation_id가 유효한 UUID가 아님: {conversation_id}, None으로 설정")
+                        conversation_id = None
+                
                 # 이미지 생성 비용 기록을 LLM API 테이블에 저장
                 cost_record = LLMAPICall(
                     request_id=result.get("request_id", str(uuid4())),
@@ -393,15 +420,15 @@ class PersonaChatImageService:
                     # 사용자/세션 정보
                     user_id=result.get("user_id"),
                     session_id=result.get("session_id"),
-                    conversation_id=conversation_data.get("conversation_id"),
+                    conversation_id=conversation_id,
                     
                     # 모델 정보
                     provider=result.get("provider"),
                     model_name=result.get("model"),
                     
-                    # 토큰 정보 (이미지는 NULL)
-                    input_tokens=None,
-                    output_tokens=None,
+                    # 토큰 정보 (이미지는 기본값 설정)
+                    input_tokens=0,
+                    output_tokens=0,
                     cost_per_input_token=None,
                     cost_per_output_token=None,
                     

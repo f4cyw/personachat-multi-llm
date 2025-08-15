@@ -797,8 +797,17 @@ class PersonaChatApp {
         // 이미지 URL 생성 (로컬 파일 또는 외부 URL)
         let imageUrl = '';
         if (imageData.file_path) {
-            // 로컬 파일 경로를 웹 URL로 변환
-            imageUrl = imageData.file_path.replace('./generated_images/', '/generated_images/');
+            // 로컬 파일 경로를 FastAPI 엔드포인트 URL로 변환
+            // ./generated_images/user123/session_001_1692123456789.jpg
+            // -> /api/v1/generated_images/user123/session_001_1692123456789.jpg
+            const pathParts = imageData.file_path.replace('./generated_images/', '').split('/');
+            if (pathParts.length >= 2) {
+                const userId = pathParts[0];
+                const filename = pathParts[1];
+                imageUrl = `${this.apiBase}/generated_images/${userId}/${filename}`;
+            } else {
+                console.warn('이미지 파일 경로 형식이 올바르지 않습니다:', imageData.file_path);
+            }
         } else if (imageData.url) {
             // 외부 URL (OpenAI 등)
             imageUrl = imageData.url;
